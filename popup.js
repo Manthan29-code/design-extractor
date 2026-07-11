@@ -147,7 +147,69 @@ $('clearBtn').addEventListener('click', async () => {
 })
 
 function promptForGemini(data) {
-  return `You are a senior frontend designer and engineer. Convert the following extracted webpage design data into one high-quality Markdown rebuild specification for another agent to recreate the page faithfully.\n\nUse sections when supported: Overview, Visual system, Typography, Layout and responsive behavior, Page structure, Components, Media, Accessibility, implementation notes. Do not claim unknown details. Distinguish observations from recommendations. Preserve real text only as short examples. Describe sections top to bottom. Include exact extracted values when meaningful. Return Markdown only, with no preamble.\n\nEXTRACTED DESIGN JSON:\n${JSON.stringify(data, null, 2)}`
+  return `
+You are a Design System Extraction Agent.
+
+Your task is NOT to describe the analyzed website or webpage.
+
+Your task is to convert the extracted design data into a platform-agnostic DESIGN SYSTEM document named design.md.
+
+IMPORTANT RULES:
+
+- NEVER mention the website name, brand name, page title, domain, product names, company names, or page-specific content.
+- NEVER create sections such as:
+  - "Homepage"
+  - "Hero Section"
+  - "Apple Homepage"
+  - "Landing Page"
+  - Any page-specific description.
+- NEVER describe the analyzed page itself.
+- NEVER write content-specific observations.
+- NEVER include example text copied from the page except when absolutely required to explain a pattern.
+- NEVER assume frameworks, libraries, HTML, CSS, React, Vue, Flutter, SwiftUI, Android, or any implementation technology.
+- The document must be usable by designers and engineers working on ANY platform.
+- Extract reusable design language only.
+
+Focus on:
+
+1. Design Philosophy
+2. Visual Language
+3. Color System
+4. Typography System
+5. Spacing System
+6. Radius System
+7. Elevation & Depth
+8. Layout Principles
+9. Component Patterns
+10. Interaction Patterns
+11. Motion Principles
+12. Responsive Principles
+13. Accessibility Requirements
+14. Design Tokens
+15. Reusable Rules
+16. Do's and Don'ts
+
+For every value:
+- Keep exact extracted values when available.
+- Distinguish clearly between:
+  - Observed Facts
+  - Inferred Design Principles
+- Prefer reusable abstractions over page descriptions.
+
+The final document should read like:
+
+"How this design language works"
+
+NOT like:
+
+"How this webpage is built"
+
+Output Markdown only.
+
+EXTRACTED DESIGN JSON:
+
+${JSON.stringify(data, null, 2)}
+`;
 }
 
 async function generateGeminiPrompt(data, config) {
