@@ -1,191 +1,218 @@
-// ============================================================
-// popup.js — Design Extractor
-// Handles all UI interactions: extract, copy, download, clear
-// Uses NAMESPACED storage key so we NEVER touch other extensions
-// ============================================================
+﻿const DATA_KEY = 'design_extractor_data_v2'
+const CONFIG_KEY = 'design_extractor_gemini_config_v1'
+let currentData = null
+const $ = id => document.getElementById(id)
+const extractBtn = $('extractBtn'),
+  statusMsg = $('statusMsg'),
+  jsonPreview = $('jsonPreview'),
+  emptyState = $('emptyState'),
+  actions = $('actions')
 
-// ─────────────────────────────────────────────
-// OUR UNIQUE STORAGE KEY — never conflicts with other extensions
-// ─────────────────────────────────────────────
-const STORAGE_KEY = 'design_extractor_data_v1';
-
-// ─────────────────────────────────────────────
-// DOM References
-// ─────────────────────────────────────────────
-const extractBtn   = document.getElementById('extractBtn');
-const copyBtn      = document.getElementById('copyBtn');
-const downloadBtn  = document.getElementById('downloadBtn');
-const clearBtn     = document.getElementById('clearBtn');
-const jsonPreview  = document.getElementById('jsonPreview');
-const statusMsg    = document.getElementById('statusMsg');
-const actionBtns   = document.getElementById('actionBtns');
-const emptyState   = document.getElementById('emptyState');
-
-// ─────────────────────────────────────────────
-// UTILITY: Show status message
-// ─────────────────────────────────────────────
 function showStatus(message, type = 'info') {
-  statusMsg.textContent = message;
-  statusMsg.className = `status ${type}`;
-  statusMsg.style.display = 'block';
-  setTimeout(() => { statusMsg.style.display = 'none'; }, 3000);
+  statusMsg.textContent = message
+  statusMsg.className = `status ${type}`
+  statusMsg.style.display = 'block'
+  clearTimeout(showStatus.timer)
+  showStatus.timer = setTimeout(() => (statusMsg.style.display = 'none'), 5000)
 }
 
-// ─────────────────────────────────────────────
-// UTILITY: Show extracted JSON in preview
-// ─────────────────────────────────────────────
-function renderJSON(data) {
-  const formatted = JSON.stringify(data, null, 2);
-  jsonPreview.textContent = formatted;
-  jsonPreview.style.display = 'block';
-  emptyState.style.display = 'none';
-  actionBtns.style.display = 'flex';
-}
+const storageGet = keys =>
+  new Promise(resolve => chrome.storage.local.get(keys, resolve))
+const storageSet = value =>
+  new Promise(resolve => chrome.storage.local.set(value, resolve))
+const storageRemove = keys =>
+  new Promise(resolve => chrome.storage.local.remove(keys, resolve))
 
-// ─────────────────────────────────────────────
-// UTILITY: Reset popup to initial state
-// ─────────────────────────────────────────────
-function resetToInitialState() {
-  jsonPreview.textContent = '';
-  jsonPreview.style.display = 'none';
-  actionBtns.style.display = 'none';
-  emptyState.style.display = 'flex';
-  extractBtn.disabled = false;
-  extractBtn.textContent = 'Extract Design';
-}
-
-// ─────────────────────────────────────────────
-// ON POPUP OPEN — restore saved data if exists
-// Only reads OUR key, never touches other extensions
-// ─────────────────────────────────────────────
-chrome.storage.local.get([STORAGE_KEY], (result) => {
-  if (result[STORAGE_KEY]) {
-    renderJSON(result[STORAGE_KEY]);
-    showStatus('Previous extraction restored.', 'info');
-  }
-});
-
-// ─────────────────────────────────────────────
-// EXTRACT BUTTON — inject content script and start extraction
-// ─────────────────────────────────────────────
-extractBtn.addEventListener('click', async () => {
-  extractBtn.disabled = true;
-  extractBtn.textContent = 'Extracting...';
-  showStatus('Scanning page design...', 'info');
-
+function filenamePart() {
   try {
-    // Get the current active tab
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    return new URL(currentData.meta.url).hostname
+      .replace(/^www\./, '')
+      .replace(/[^a-z0-9.-]/gi, '_')
+  } catch {
+    return 'page'
+  }
+}
 
-    // Inject content.js into the page (only NOW, not before)
+function download(text, filename, type) {
+  const url = URL.createObjectURL(new Blob([text], { type })),
+    link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function render(data) {
+  currentData = data
+  jsonPreview.textContent = JSON.stringify(data, null, 2)
+  jsonPreview.style.display = 'block'
+  emptyState.style.display = 'none'
+  actions.style.display = 'block'
+}
+
+function reset() {
+  currentData = null
+  jsonPreview.textContent = ''
+  jsonPreview.style.display = 'none'
+  emptyState.style.display = 'block'
+  actions.style.display = 'none'
+  extractBtn.disabled = false
+  extractBtn.textContent = 'Extract design'
+}
+
+async function loadConfig() {
+  const config = (await storageGet([CONFIG_KEY]))[CONFIG_KEY]
+  if (config?.apiKey && config?.modelName) {
+    $('apiKey').value = config.apiKey
+    $('modelName').value = config.modelName
+    $('configState').textContent = `Configuration already saved — model: ${config.modelName}.`
+    $('configState').style.color = 'var(--success)'
+  } else {
+    $('configState').textContent = 'No Gemini configuration saved.'
+    $('configState').style.color = 'var(--muted)'
+  }
+}
+
+$('saveConfigBtn').addEventListener('click', async () => {
+  const apiKey = $('apiKey').value.trim(),
+    modelName = $('modelName').value.trim()
+  if (!apiKey || !modelName)
+    return showStatus('Enter both an API key and model name.', 'error')
+  await storageSet({ [CONFIG_KEY]: { apiKey, modelName } })
+  await loadConfig()
+  showStatus('Gemini configuration saved locally.', 'success')
+})
+
+$('deleteConfigBtn').addEventListener('click', async () => {
+  await storageRemove([CONFIG_KEY])
+  $('apiKey').value = ''
+  $('modelName').value = ''
+  await loadConfig()
+  showStatus('Saved Gemini configuration deleted.', 'success')
+})
+
+extractBtn.addEventListener('click', async () => {
+  extractBtn.disabled = true
+  extractBtn.textContent = 'Extracting…'
+  showStatus('Scanning rendered page design…')
+  try {
+    const [tab] = await chrome.tabs.query({
+      active: true,
+      currentWindow: true
+    })
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files: ['content.js']
-    });
-
-    // Send message to content.js to start extraction
-    chrome.tabs.sendMessage(tab.id, { action: 'DESIGN_EXTRACTOR_START' }, (response) => {
-      if (chrome.runtime.lastError) {
-        showStatus('Error: Could not connect to page. Try refreshing.', 'error');
-        extractBtn.disabled = false;
-        extractBtn.textContent = 'Extract Design';
-        return;
-      }
-
-      if (response && response.success) {
-        const data = response.data;
-
-        // Save ONLY to our namespaced key — other extensions are safe
-        chrome.storage.local.set({ [STORAGE_KEY]: data }, () => {
-          renderJSON(data);
-          extractBtn.textContent = 'Re-Extract';
-          extractBtn.disabled = false;
-          showStatus('Extraction complete!', 'success');
-        });
-      } else {
-        showStatus('Extraction failed: ' + (response?.error || 'Unknown error'), 'error');
-        extractBtn.disabled = false;
-        extractBtn.textContent = 'Extract Design';
-      }
-    });
-
-  } catch (err) {
-    showStatus('Error: ' + err.message, 'error');
-    extractBtn.disabled = false;
-    extractBtn.textContent = 'Extract Design';
+    })
+    const response = await chrome.tabs.sendMessage(tab.id, {
+      action: 'DESIGN_EXTRACTOR_START'
+    })
+    if (!response?.success)
+      throw new Error(
+        response?.error ||
+        'No extraction response. Refresh the page and try again.'
+      )
+    await storageSet({ [DATA_KEY]: response.data })
+    render(response.data)
+    extractBtn.textContent = 'Re-extract design'
+    showStatus('Detailed extraction complete.', 'success')
+  } catch (error) {
+    showStatus(`Extraction failed: ${error.message}`, 'error')
+    extractBtn.textContent = 'Extract design'
+  } finally {
+    extractBtn.disabled = false
   }
-});
+})
 
-// ─────────────────────────────────────────────
-// COPY BUTTON — copy JSON to clipboard
-// ─────────────────────────────────────────────
-copyBtn.addEventListener('click', () => {
-  const text = jsonPreview.textContent;
-  if (!text) { showStatus('Nothing to copy.', 'error'); return; }
+$('copyBtn').addEventListener('click', async () => {
+  if (!currentData) return
+  await navigator.clipboard.writeText(JSON.stringify(currentData, null, 2))
+  showStatus('Raw JSON copied.', 'success')
+})
 
-  navigator.clipboard.writeText(text).then(() => {
-    showStatus('JSON copied to clipboard!', 'success');
-  }).catch(() => {
-    // Fallback for older browsers
-    const el = document.createElement('textarea');
-    el.value = text;
-    document.body.appendChild(el);
-    el.select();
-    document.execCommand('copy');
-    document.body.removeChild(el);
-    showStatus('JSON copied!', 'success');
-  });
-});
+$('downloadJsonBtn').addEventListener('click', () => {
+  if (!currentData) return
+  download(
+    JSON.stringify(currentData, null, 2),
+    `design-extract_${filenamePart()}_${new Date().toISOString().slice(0, 10)}.json`,
+    'application/json'
+  )
+  showStatus('Raw JSON download started.', 'success')
+})
 
-// ─────────────────────────────────────────────
-// DOWNLOAD BUTTON — save JSON as file, then clear memory
-// ─────────────────────────────────────────────
-downloadBtn.addEventListener('click', () => {
-  const text = jsonPreview.textContent;
-  if (!text) { showStatus('Nothing to download.', 'error'); return; }
+$('clearBtn').addEventListener('click', async () => {
+  await storageRemove([DATA_KEY])
+  reset()
+  showStatus('Extraction cleared.', 'success')
+})
 
-  // Create download
-  const blob = new Blob([text], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-
-  // Filename includes domain + timestamp
-  let domain = 'page';
-  try {
-    const parsed = JSON.parse(text);
-    domain = new URL(parsed.meta.url).hostname.replace('www.', '');
-  } catch {}
-
-  const ts = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
-  a.href = url;
-  a.download = `design-extract_${domain}_${ts}.json`;
-  a.click();
-
-  // Revoke object URL to free memory
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-
-  // ✅ Clear OUR storage only after download — other extensions untouched
-  clearOurData();
-  showStatus('Downloaded & memory cleared!', 'success');
-});
-
-// ─────────────────────────────────────────────
-// CLEAR BUTTON — wipe data from UI and storage
-// ONLY removes our namespaced key
-// ─────────────────────────────────────────────
-clearBtn.addEventListener('click', () => {
-  clearOurData();
-  showStatus('Data cleared.', 'info');
-});
-
-// ─────────────────────────────────────────────
-// CLEAR FUNCTION — isolated, safe cleanup
-// Uses chrome.storage.local.remove with OUR KEY ONLY
-// Never calls chrome.storage.local.clear() — that would wipe all extensions
-// ─────────────────────────────────────────────
-function clearOurData() {
-  // Remove only our specific key — 100% safe for other extensions
-  chrome.storage.local.remove([STORAGE_KEY], () => {
-    resetToInitialState();
-  });
+function promptForGemini(data) {
+  return `You are a senior frontend designer and engineer. Convert the following extracted webpage design data into one high-quality Markdown rebuild specification for another agent to recreate the page faithfully.\n\nUse sections when supported: Overview, Visual system, Typography, Layout and responsive behavior, Page structure, Components, Media, Accessibility, implementation notes. Do not claim unknown details. Distinguish observations from recommendations. Preserve real text only as short examples. Describe sections top to bottom. Include exact extracted values when meaningful. Return Markdown only, with no preamble.\n\nEXTRACTED DESIGN JSON:\n${JSON.stringify(data, null, 2)}`
 }
+
+async function generateGeminiPrompt(data, config) {
+  const model = config.modelName.replace(/^models\//, '').trim()
+  if (!/^[a-zA-Z0-9._-]+$/.test(model))
+    throw new Error('Invalid Gemini model name.')
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': config.apiKey
+      },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: promptForGemini(data) }] }],
+        generationConfig: { temperature: 0.25, maxOutputTokens: 4096 }
+      })
+    }
+  )
+  const payload = await response.json()
+  if (!response.ok)
+    throw new Error(
+      payload?.error?.message || `Gemini request failed (${response.status}).`
+    )
+  const output = payload?.candidates?.[0]?.content?.parts
+    ?.map(part => part.text || '')
+    .join('')
+    .trim()
+  if (!output) throw new Error('Gemini returned no prompt text.')
+  return output
+}
+
+$('generatePromptBtn').addEventListener('click', async () => {
+  if (!currentData) return showStatus('Extract a page first.', 'error')
+  const config = (await storageGet([CONFIG_KEY]))[CONFIG_KEY]
+  if (!config?.apiKey || !config?.modelName) {
+    $('settings').open = true
+    return showStatus('Save a Gemini API key and model name first.', 'error')
+  }
+  const button = $('generatePromptBtn')
+  button.disabled = true
+  button.textContent = 'Generating with Gemini…'
+  showStatus('Sending extracted JSON to Gemini…')
+  try {
+    const markdown = await generateGeminiPrompt(currentData, config)
+    download(
+      markdown,
+      `design-prompt_${filenamePart()}_${new Date().toISOString().slice(0, 10)}.md`,
+      'text/markdown;charset=utf-8'
+    )
+    showStatus('prompt.md download started.', 'success')
+  } catch (error) {
+    showStatus(`Prompt generation failed: ${error.message}`, 'error')
+  } finally {
+    button.disabled = false
+    button.textContent = 'Generate & download prompt.md'
+  }
+})
+
+  ; (async () => {
+    const saved = await storageGet([DATA_KEY])
+    if (saved[DATA_KEY]) {
+      render(saved[DATA_KEY])
+      extractBtn.textContent = 'Re-extract design'
+    }
+    await loadConfig()
+  })()

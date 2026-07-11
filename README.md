@@ -1,93 +1,99 @@
-# Design Extractor
+﻿# Design Extractor
 
-Convert design inspiration websites into structured JSON that you can feed into any powerful LLM to generate high-quality UI prompts.
+A personal Chrome extension that turns the rendered design of the current webpage into detailed JSON and a Gemini-generated Markdown rebuild specification.
 
-## Why I Built This Extension
-While building UI, we often need to provide detailed design instructions to AI agents.
-That usually means writing a lot of structured information manually, which is time-consuming and repetitive.
+## What it does
 
-I built this extension to remove that manual step.
+1. Extracts the currently open webpage after its CSS and JavaScript have rendered.
+2. Saves the detailed design data locally in the extension.
+3. Lets you download the raw extraction as JSON.
+4. Optionally sends that JSON to Gemini to generate a `prompt.md` rebuild specification.
 
-## How This Extension Helps
-This extension extracts structured, design-focused JSON from any website you choose for inspiration.
-
-You get:
-- Ready-to-use design data in clean JSON format.
-- No need to manually describe layout, style, and component patterns.
-- Faster prompt generation for AI-assisted frontend workflows.
-
-## Workflow
-1. Use this extension to extract JSON from a website.
-2. Give that JSON to your preferred LLM.
-3. Ask the LLM to convert it into a frontend design prompt.
-4. Feed that prompt into your frontend design agent.
-
-## Result
-You no longer need to manually write long, detailed UI instructions.
-The process becomes faster, more consistent, and scalable.
+The generated Markdown is intended for an LLM or frontend agent that needs to recreate the page's visual system, structure, and components.
 
 ## Features
+
 - One-click extraction from the active tab.
-- JSON preview directly in the extension popup.
-- Copy JSON to clipboard.
-- Download JSON as a local file.
-- Restore previous extraction from extension storage.
-- Safe namespaced storage key: `design_extractor_data_v1`.
+- Ranked design tokens: colors, typography, spacing, border radii, shadows, and gradients.
+- CSS custom-property extraction where available.
+- Top-to-bottom section analysis with bounds, layout, content samples, visual styles, media, and component counts.
+- Repeated component grouping for buttons, cards, form controls, and images.
+- Image metadata and basic accessibility signals.
+- Raw JSON preview, copy, and download.
+- Gemini-powered `prompt.md` generation and download.
+- Local storage for the extraction, Gemini API key, and selected model.
+- Delete button for saved Gemini configuration.
 
-## Installation (Local)
+## Installation
+
 1. Download or clone this repository.
-2. Open Chrome and go to `chrome://extensions/`.
-3. Enable Developer mode.
-4. Click Load unpacked.
-5. Select this project folder.
+2. Open `chrome://extensions/` in Chrome or another Chromium browser.
+3. Enable **Developer mode**.
+4. Select **Load unpacked**.
+5. Choose this project folder.
+6. After updates, click the extension's **Reload** button on `chrome://extensions/`.
 
-## How To Use
-1. Open any website you want design inspiration from.
-2. Click the Design Extractor icon.
-3. Click `Extract Design`.
-4. Review the JSON in the popup.
-5. Click `Copy JSON` or `Download`.
-6. Paste the JSON into your LLM prompt.
+## Usage
 
-## Output Schema (High Level)
-The extracted JSON includes these main sections:
-- `meta`
-- `colors`
-- `typography`
-- `layout`
-- `components`
-- `visual_effects`
-- `media`
-- `content_samples`
-- `page_structure`
+### Extract and download JSON
 
-Download filename format:
-- `design-extract_<domain>_<YYYY-MM-DD>.json`
+1. Open the website you want to study.
+2. Open the Design Extractor extension.
+3. Click **Extract design**.
+4. Review the JSON preview.
+5. Click **Download JSON** to save the raw extraction.
+
+The JSON remains in local extension storage until you use **Clear**. Downloading JSON does not remove it.
+
+### Configure Gemini and create `prompt.md`
+
+1. Open **Gemini settings** in the extension popup.
+2. Paste your Gemini API key.
+3. Enter a model name that is available for your API key, for example a Gemini Flash model.
+4. Click **Save configuration**.
+5. Extract a page, then click **Generate & download prompt.md**.
+
+The extension sends the extracted JSON to Gemini only when you click the prompt-generation button. Gemini returns Markdown, which the extension downloads as `design-prompt_<domain>_<date>.md`.
+
+To remove your locally stored key and model, click **Delete saved config**.
+
+## Output Schema
+
+The extractor produces version `2.0` JSON with these main sections:
+
+| Section | Description |
+| :--- | :--- |
+| `meta` | Page URL, title, timestamp, viewport, and page size |
+| `summary` | Scan counts and detected visual-effect hints |
+| `design_tokens` | Ranked colors, typography, spacing, radii, shadows, gradients |
+| `css_variables` | Available CSS custom properties |
+| `sections` | Ordered sections with geometry, layout, styles, content, media |
+| `component_library` | Repeated visual component variants |
+| `media` | Image sources, dimensions, aspect ratios, and media counts |
+| `accessibility` | Heading outline, landmarks, language, missing alt-text count |
+| `extraction_notes` | Known extraction boundaries |
+
+## Privacy and security
+
+- There is no backend server in this project.
+- Page extraction runs in the browser on the active tab only after you click **Extract design**.
+- Extracted JSON is stored in `chrome.storage.local` under this extension's own key.
+- The Gemini API key and model name are also stored in `chrome.storage.local` for convenience.
+- The API key is not encrypted. This is suitable only for the intended personal-use workflow.
+- The key and extracted data are sent to `generativelanguage.googleapis.com` only when you explicitly generate a Markdown prompt.
+
+## Limitations
+
+- The extractor analyzes the currently rendered viewport; it does not automatically test mobile and desktop breakpoints.
+- Cross-origin stylesheets, closed shadow DOM, canvas-rendered UI, and iframe content cannot always be inspected fully.
+- Some pages lazy-load sections or require interaction before their full content is visible.
+- Visual roles such as “primary accent” are inferred from usage frequency and may need human review.
 
 ## Permissions
-The extension uses these permissions:
-- `activeTab` to read the current page only when triggered.
-- `scripting` to inject extractor logic on click.
-- `storage` to save and restore extracted data.
-- `clipboardWrite` to support one-click copy.
 
-## Privacy
-- No backend server.
-- No external API calls.
-- Data is processed in-browser.
-- Extracted data is stored locally in Chrome extension storage.
+- `activeTab` — access only to the current tab when you invoke extraction.
+- `scripting` — inject the extractor into that tab.
+- `storage` — save extraction data and Gemini settings locally.
+- `clipboardWrite` — copy raw JSON.
+- `host_permissions` for `https://generativelanguage.googleapis.com/*` — send an explicit Gemini prompt-generation request.
 
-## Compatibility
-- Manifest V3
-- Chromium-based browsers with MV3 support
-
-## Roadmap
-- Prompt template presets for different LLM workflows.
-- Optional prompt generation directly inside the popup.
-- More robust component detection patterns.
-
-## Contributing
-Issues and pull requests are welcome.
-
-## License
-Add a `LICENSE` file (MIT recommended) before public release.

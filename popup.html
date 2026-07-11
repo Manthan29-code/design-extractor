@@ -1,227 +1,216 @@
-<!DOCTYPE html>
+﻿<!doctype html>
 <html lang="en">
+
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1.0">
   <title>Design Extractor</title>
   <style>
-    /* ── Reset & Base ── */
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-
     :root {
-      --bg:        #0d0d0d;
-      --surface:   #161616;
-      --border:    #2a2a2a;
-      --accent:    #7c3aed;
-      --accent-2:  #a78bfa;
-      --success:   #10b981;
-      --error:     #ef4444;
-      --info:      #3b82f6;
-      --text:      #f0f0f0;
-      --muted:     #888;
-      --radius:    10px;
+      --bg: #0d0d0d;
+      --surface: #171717;
+      --border: #303030;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+      --success: #34d399
+    }
+
+    * {
+      box-sizing: border-box
     }
 
     body {
-      width: 420px;
-      min-height: 200px;
-      background: var(--bg);
+      width: 440px;
+      margin: 0;
       color: var(--text);
-      font-family: 'Segoe UI', system-ui, sans-serif;
-      font-size: 13px;
+      background: var(--bg);
+      font: 13px/1.45 system-ui, sans-serif
     }
 
-    /* ── Header ── */
-    .header {
+    header {
       display: flex;
+      justify-content: space-between;
       align-items: center;
-      gap: 10px;
-      padding: 14px 16px 12px;
+      padding: 14px 16px;
       border-bottom: 1px solid var(--border);
-      background: var(--surface);
+      background: var(--surface)
     }
 
-    .header-icon {
-      width: 28px;
-      height: 28px;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
-      border-radius: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 14px;
-      flex-shrink: 0;
+    h1 {
+      margin: 0;
+      font-size: 15px
     }
 
-    .header-title {
-      font-size: 14px;
-      font-weight: 600;
-      letter-spacing: -0.01em;
-    }
-
-    .header-sub {
-      font-size: 11px;
+    .sub,
+    label,
+    #configState {
       color: var(--muted);
-      margin-top: 1px;
+      font-size: 11px
     }
 
-    /* ── Extract Button ── */
-    .extract-bar {
-      padding: 12px 16px;
-      border-bottom: 1px solid var(--border);
+    main {
+      padding: 12px 16px 16px
     }
 
-    #extractBtn {
-      width: 100%;
-      padding: 10px 0;
-      background: linear-gradient(135deg, var(--accent), #6d28d9);
-      color: #fff;
-      border: none;
-      border-radius: var(--radius);
-      font-size: 13px;
-      font-weight: 600;
+    button,
+    input {
+      font: inherit
+    }
+
+    button {
       cursor: pointer;
-      letter-spacing: 0.02em;
-      transition: opacity 0.2s, transform 0.1s;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 10px;
+      color: var(--text);
+      background: #242424;
+      font-weight: 600
     }
 
-    #extractBtn:hover:not(:disabled) { opacity: 0.9; transform: translateY(-1px); }
-    #extractBtn:active:not(:disabled) { transform: translateY(0); }
-    #extractBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+    button:disabled {
+      opacity: .55;
+      cursor: not-allowed
+    }
 
-    /* ── Status Message ── */
+    .primary {
+      width: 100%;
+      border: 0;
+      color: #fff;
+      background: linear-gradient(135deg, #8b5cf6, #6d28d9)
+    }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      margin-top: 9px
+    }
+
+    .row button {
+      flex: 1
+    }
+
+    .danger {
+      color: #fda4af
+    }
+
+    .success {
+      color: var(--success)
+    }
+
     .status {
       display: none;
-      margin: 8px 16px 0;
-      padding: 6px 10px;
-      border-radius: 6px;
-      font-size: 12px;
-      font-weight: 500;
+      margin: 10px 0;
+      padding: 7px 9px;
+      border: 1px solid;
+      border-radius: 7px
     }
-    .status.success { background: rgba(16,185,129,0.15); color: var(--success); border: 1px solid rgba(16,185,129,0.3); }
-    .status.error   { background: rgba(239,68,68,0.15);  color: var(--error);   border: 1px solid rgba(239,68,68,0.3); }
-    .status.info    { background: rgba(59,130,246,0.15); color: var(--info);    border: 1px solid rgba(59,130,246,0.3); }
 
-    /* ── Empty State ── */
+    .status.info {
+      color: #93c5fd;
+      border-color: #1d4ed8
+    }
+
+    .status.success {
+      color: var(--success);
+      border-color: #047857
+    }
+
+    .status.error {
+      color: #fda4af;
+      border-color: #be123c
+    }
+
     #emptyState {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 32px 16px;
-      gap: 8px;
-      color: var(--muted);
+      padding: 25px 8px;
+      text-align: center;
+      color: var(--muted)
     }
 
-    .empty-icon { font-size: 28px; opacity: 0.4; }
-    .empty-text { font-size: 12px; text-align: center; line-height: 1.5; }
-
-    /* ── JSON Preview ── */
     #jsonPreview {
       display: none;
-      margin: 10px 16px 0;
-      padding: 10px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      font-family: 'Fira Code', 'Consolas', monospace;
-      font-size: 11px;
-      line-height: 1.6;
-      color: #a8d8a8;
-      white-space: pre;
+      max-height: 220px;
       overflow: auto;
-      max-height: 280px;
-      word-break: break-all;
-    }
-
-    /* ── Action Buttons ── */
-    #actionBtns {
-      display: none;
-      gap: 8px;
-      padding: 10px 16px 14px;
-      flex-wrap: wrap;
-    }
-
-    .action-btn {
-      flex: 1;
-      min-width: 80px;
-      padding: 8px 0;
+      padding: 10px;
+      margin: 10px 0 0;
       border: 1px solid var(--border);
+      border-radius: 8px;
       background: var(--surface);
-      color: var(--text);
-      border-radius: var(--radius);
-      font-size: 12px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
+      color: #bbf7d0;
+      font: 11px/1.5 ui-monospace, Consolas, monospace;
+      white-space: pre-wrap;
+      word-break: break-word
     }
 
-    .action-btn:hover { background: #222; border-color: #444; }
+    #actions {
+      display: none
+    }
 
-    #copyBtn     { color: var(--accent-2); border-color: rgba(124,58,237,0.3); }
-    #downloadBtn { color: var(--success);  border-color: rgba(16,185,129,0.3); }
-    #clearBtn    { color: var(--error);    border-color: rgba(239,68,68,0.3);  }
+    details {
+      margin-top: 13px;
+      border-top: 1px solid var(--border);
+      padding-top: 12px
+    }
 
-    #copyBtn:hover     { background: rgba(124,58,237,0.1); }
-    #downloadBtn:hover { background: rgba(16,185,129,0.1); }
-    #clearBtn:hover    { background: rgba(239,68,68,0.1);  }
+    summary {
+      cursor: pointer;
+      font-weight: 600
+    }
 
-    /* ── Footer note ── */
-    .footer-note {
-      padding: 0 16px 10px;
-      font-size: 10px;
-      color: #444;
+    label {
+      display: block;
+      margin-top: 10px
+    }
+
+    input {
+      width: 100%;
+      margin-top: 4px;
+      padding: 8px;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface)
+    }
+
+    .footer {
+      margin-top: 14px;
       text-align: center;
+      color: #71717a;
+      font-size: 10px
     }
   </style>
 </head>
+
 <body>
-
-  <!-- Header -->
-  <div class="header">
-    <div class="header-icon">🔍</div>
+  <header>
     <div>
-      <div class="header-title">Design Extractor</div>
-      <div class="header-sub">Extract full design data as JSON</div>
+      <h1>Design Extractor</h1>
+      <div class="sub">Detailed JSON + Gemini rebuild prompt</div>
     </div>
-  </div>
-
-  <!-- Extract Button -->
-  <div class="extract-bar">
-    <button id="extractBtn">⚡ Extract Design</button>
-  </div>
-
-  <!-- Status Message -->
-  <div id="statusMsg" class="status"></div>
-
-  <!-- Empty State (shown before extraction) -->
-  <div id="emptyState">
-    <div class="empty-icon">🎨</div>
-    <div class="empty-text">
-      Click "Extract Design" to scan this page.<br/>
-      Colors, fonts, layout, components & more.
+    <div>✦</div>
+  </header>
+  <main><button class="primary" id="extractBtn">Extract design</button>
+    <div id="statusMsg" class="status"></div>
+    <div id="emptyState">Extract the current page to create a detailed design specification.</div>
+    <pre id="jsonPreview"></pre>
+    <div id="actions">
+      <div class="row"><button id="copyBtn">Copy JSON</button><button class="success" id="downloadJsonBtn">Download
+          JSON</button></div>
+      <div class="row"><button class="primary" id="generatePromptBtn">Generate &amp; download prompt.md</button><button
+          class="danger" id="clearBtn">Clear</button></div>
     </div>
-  </div>
-
-  <!-- JSON Preview (shown after extraction) -->
-  <pre id="jsonPreview"></pre>
-
-  <!-- Action Buttons (shown after extraction) -->
-  <div id="actionBtns">
-    <button class="action-btn" id="copyBtn">📋 Copy JSON</button>
-    <button class="action-btn" id="downloadBtn">💾 Download</button>
-    <button class="action-btn" id="clearBtn">🗑️ Clear</button>
-  </div>
-
-  <!-- Footer -->
-  <div class="footer-note">
-    Data is stored only in this extension's namespace
-  </div>
-
+    <details id="settings">
+      <summary>Gemini settings</summary>
+      <div id="configState">No Gemini configuration saved.</div><label for="apiKey">Gemini API key</label><input
+        id="apiKey" type="password" autocomplete="off" placeholder="Paste your API key"><label for="modelName">Gemini
+        model name</label><input id="modelName" type="text" autocomplete="off"
+        placeholder="For example: gemini-2.5-flash">
+      <div class="row"><button class="primary" id="saveConfigBtn">Save configuration</button><button class="danger"
+          id="deleteConfigBtn">Delete saved config</button></div>
+    </details>
+    <div class="footer">Your API key is stored locally in this browser and sent only to Gemini when you generate a
+      prompt.</div>
+  </main>
   <script src="popup.js"></script>
 </body>
+
 </html>
