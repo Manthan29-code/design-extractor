@@ -1,4 +1,4 @@
-﻿# Design Extractor
+# Design Extractor
 
 A personal Chrome extension that turns the rendered design of the current webpage into detailed JSON and a Gemini-generated Markdown rebuild specification.
 
@@ -13,7 +13,9 @@ The generated Markdown is intended for an LLM or frontend agent that needs to re
 
 ## Features
 
-- One-click extraction from the active tab.
+- One-click extraction from the active tab (design tokens + live motion & interaction capture via CDP).
+- Motion extraction: `@keyframes`, CSS transition tokens, WAAPI/CSS running animations, viewport-triggered entrance patterns & stagger, fixed/sticky overlays (e.g. floating docks), and hover/press interaction states with approximate spring detection.
+- Optional **Reload page & capture entrance animations** toggle to observe initial load animations live.
 - Ranked design tokens: colors, typography, spacing, border radii, shadows, and gradients.
 - CSS custom-property extraction where available.
 - Top-to-bottom section analysis with bounds, layout, content samples, visual styles, media, and component counts.
@@ -59,7 +61,7 @@ To remove your locally stored key and model, click **Delete saved config**.
 
 ## Output Schema
 
-The extractor produces version `2.0` JSON with these main sections:
+The extractor produces version `2.1` JSON with these main sections:
 
 | Section | Description |
 | :--- | :--- |
@@ -71,6 +73,7 @@ The extractor produces version `2.0` JSON with these main sections:
 | `component_library` | Repeated visual component variants |
 | `media` | Image sources, dimensions, aspect ratios, and media counts |
 | `accessibility` | Heading outline, landmarks, language, missing alt-text count |
+| `motion` | Keyframes, animated elements, transition tokens, entrance patterns, fixed elements, and hover/press interactions |
 | `extraction_notes` | Known extraction boundaries |
 
 ## Privacy and security
@@ -88,6 +91,10 @@ The extractor produces version `2.0` JSON with these main sections:
 - Cross-origin stylesheets, closed shadow DOM, canvas-rendered UI, and iframe content cannot always be inspected fully.
 - Some pages lazy-load sections or require interaction before their full content is visible.
 - Visual roles such as “primary accent” are inferred from usage frequency and may need human review.
+- Motion capture attaches Chrome's `debugger` (which displays a "debugging this browser" banner) and fails gracefully if another debugger (such as DevTools) is already attached.
+- Without **Reload page & capture entrance animations** enabled, entrance animations that already finished before capture cannot be observed directly.
+- Interaction testing is capped at the first 50 candidate elements and may take ~60–90 seconds on interactive pages.
+- Spring detection is approximate (based on sampled overshoot percentage and settle time) and does not compute stiffness or damping.
 
 ## Permissions
 
@@ -95,5 +102,6 @@ The extractor produces version `2.0` JSON with these main sections:
 - `scripting` — inject the extractor into that tab.
 - `storage` — save extraction data and Gemini settings locally.
 - `clipboardWrite` — copy raw JSON.
+- `debugger` — attach Chrome DevTools Protocol (CDP) to capture stylesheets, animations, scroll reveals, and real hover/press interactions.
 - `host_permissions` for `https://generativelanguage.googleapis.com/*` — send an explicit Gemini prompt-generation request.
 

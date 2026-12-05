@@ -1,4 +1,5 @@
-﻿const DATA_KEY = 'design_extractor_data_v2'
+const DATA_KEY = 'design_extractor_data_v2'
+const PROGRESS_KEY = 'design_extractor_progress_v1'
 const CONFIG_KEY = 'design_extractor_gemini_config_v1'
 let currentData = null
 const $ = id => document.getElementById(id)
@@ -6,7 +7,27 @@ const extractBtn = $('extractBtn'),
   statusMsg = $('statusMsg'),
   jsonPreview = $('jsonPreview'),
   emptyState = $('emptyState'),
-  actions = $('actions')
+  actions = $('actions'),
+  reloadMotionChk = $('reloadMotionChk'),
+  motionProgress = $('motionProgress'),
+  motionDetail = $('motionDetail')
+
+const MOTION_STEPS = ['static', 'live', 'scroll', 'interactions']
+
+function updateMotionProgress(step, detail) {
+  motionProgress.style.display = 'block'
+  if (detail) motionDetail.textContent = detail
+  const activeIdx = MOTION_STEPS.indexOf(step)
+  for (const el of motionProgress.querySelectorAll('.step')) {
+    const idx = MOTION_STEPS.indexOf(el.dataset.step)
+    el.className = 'step'
+    if (step === 'analyze' || (activeIdx >= 0 && idx < activeIdx)) {
+      el.classList.add('done')
+    } else if (idx === activeIdx) {
+      el.classList.add('active')
+    }
+  }
+}
 
 function showStatus(message, type = 'info') {
   statusMsg.textContent = message
@@ -94,33 +115,52 @@ $('deleteConfigBtn').addEventListener('click', async () => {
 extractBtn.addEventListener('click', async () => {
   extractBtn.disabled = true
   extractBtn.textContent = 'Extracting…'
-  showStatus('Scanning rendered page design…')
+  showStatus('Scanning rendered page design & motion…')
+  updateMotionProgress('base', 'Starting extraction…')
   try {
     const [tab] = await chrome.tabs.query({
       active: true,
       currentWindow: true
     })
-    await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      files: ['content.js']
+    const data = await new Promise((resolve, reject) => {
+      const port = chrome.runtime.connect({ name: 'design_extractor' })
+      port.onMessage.addListener(msg => {
+        if (msg.type === 'progress') {
+          updateMotionProgress(msg.step, msg.detail)
+        } else if (msg.type === 'done') {
+          port.disconnect()
+          resolve(msg.data)
+        } else if (msg.type === 'error') {
+          port.disconnect()
+          reject(new Error(msg.error || 'Extraction failed.'))
+        }
+      })
+      port.onDisconnect.addListener(() => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message))
+        }
+      })
+      port.postMessage({
+        action: 'START_EXTRACTION',
+        tabId: tab.id,
+        reloadForEntrance: reloadMotionChk.checked
+      })
     })
-    const response = await chrome.tabs.sendMessage(tab.id, {
-      action: 'DESIGN_EXTRACTOR_START'
-    })
-    if (!response?.success)
-      throw new Error(
-        response?.error ||
-        'No extraction response. Refresh the page and try again.'
-      )
-    await storageSet({ [DATA_KEY]: response.data })
-    render(response.data)
+    render(data)
     extractBtn.textContent = 'Re-extract design'
-    showStatus('Detailed extraction complete.', 'success')
+    if (data?.motion?.status === 'unavailable') {
+      showStatus('Design extracted (motion unavailable — see extraction_notes).', 'info')
+    } else if (data?.motion?.status === 'partial') {
+      showStatus('Design extracted (motion capture partially completed).', 'info')
+    } else {
+      showStatus('Detailed extraction + motion complete.', 'success')
+    }
   } catch (error) {
     showStatus(`Extraction failed: ${error.message}`, 'error')
     extractBtn.textContent = 'Extract design'
   } finally {
     extractBtn.disabled = false
+    motionProgress.style.display = 'none'
   }
 })
 
@@ -182,7 +222,14 @@ Focus on:
 8. Layout Principles
 9. Component Patterns
 10. Interaction Patterns
-11. Motion Principles
+11. Motion & Interaction (dedicated section covering:
+    - Entrance animation recipe: from/to states, duration, easing, stagger, and trigger (load / viewport / scroll-linked)
+    - Hover and press behaviors per component (including spring-like overshoot/settle vs eased/CSS transitions)
+    - Keyframes loops
+    - Floating dock / fixed overlay spec (if present in fixed_elements)
+    - How to implement them (e.g. CSS transitions, IntersectionObserver, or a motion library)
+    - Treat any motion entry with \`confidence: "inferred"\` as approximate and explicitly label it as approximate
+    - Do NOT invent motion that is not present in the extracted \`motion\` data)
 12. Responsive Principles
 13. Accessibility Requirements
 14. Design Tokens
@@ -271,10 +318,41 @@ $('generatePromptBtn').addEventListener('click', async () => {
 })
 
   ; (async () => {
-    const saved = await storageGet([DATA_KEY])
+    const saved = await storageGet([DATA_KEY, PROGRESS_KEY])
     if (saved[DATA_KEY]) {
       render(saved[DATA_KEY])
       extractBtn.textContent = 'Re-extract design'
     }
+    const prog = saved[PROGRESS_KEY]
+    if (prog?.running && Date.now() - (prog.updatedAt || 0) < 120000) {
+      extractBtn.disabled = true
+      extractBtn.textContent = 'Extracting…'
+      updateMotionProgress(prog.step, prog.detail)
+    }
     await loadConfig()
   })()
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== 'local') return
+  if (changes[PROGRESS_KEY]) {
+    const prog = changes[PROGRESS_KEY].newValue
+    if (prog?.running) {
+      extractBtn.disabled = true
+      extractBtn.textContent = 'Extracting…'
+      updateMotionProgress(prog.step, prog.detail)
+    } else if (prog && !prog.running) {
+      extractBtn.disabled = false
+      motionProgress.style.display = 'none'
+      if (prog.error) {
+        showStatus(`Extraction failed: ${prog.error}`, 'error')
+        extractBtn.textContent = 'Extract design'
+      }
+    }
+  }
+  if (changes[DATA_KEY]?.newValue) {
+    const data = changes[DATA_KEY].newValue
+    render(data)
+    extractBtn.textContent = 'Re-extract design'
+    showStatus('Detailed extraction + motion complete.', 'success')
+  }
+})

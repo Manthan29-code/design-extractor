@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 
 <head>
@@ -177,6 +177,53 @@
       color: #71717a;
       font-size: 10px
     }
+
+    .option-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: 9px;
+      color: var(--muted);
+      font-size: 11px;
+      cursor: pointer
+    }
+
+    .option-row input {
+      width: auto;
+      margin: 0
+    }
+
+    .note-line {
+      margin-top: 5px;
+      color: #71717a;
+      font-size: 10px
+    }
+
+    #motionProgress {
+      display: none;
+      margin-top: 9px;
+      padding: 6px 9px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface);
+      font-size: 11px;
+      color: var(--muted)
+    }
+
+    #motionProgress .steps {
+      display: flex;
+      gap: 6px;
+      margin-bottom: 3px;
+      font-weight: 600
+    }
+
+    #motionProgress .step.active {
+      color: #c4b5fd
+    }
+
+    #motionProgress .step.done {
+      color: var(--success)
+    }
   </style>
 </head>
 
@@ -189,6 +236,17 @@
     <div>✦</div>
   </header>
   <main><button class="primary" id="extractBtn">Extract design</button>
+    <label class="option-row"><input id="reloadMotionChk" type="checkbox">Reload page &amp; capture entrance animations</label>
+    <div class="note-line">Chrome will display a "debugging this browser" banner during motion capture.</div>
+    <div id="motionProgress">
+      <div class="steps">Capture motion:
+        <span class="step" data-step="static">static</span> →
+        <span class="step" data-step="live">live</span> →
+        <span class="step" data-step="scroll">scroll</span> →
+        <span class="step" data-step="interactions">interactions</span>
+      </div>
+      <div id="motionDetail">Preparing…</div>
+    </div>
     <div id="statusMsg" class="status"></div>
     <div id="emptyState">Extract the current page to create a detailed design specification.</div>
     <pre id="jsonPreview"></pre>

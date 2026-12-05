@@ -1,14 +1,20 @@
-﻿{
+{
     "manifest_version":  3,
     "name":  "Design Extractor",
-    "version":  "1.0",
+    "version":  "2.1",
+    "minimum_chrome_version":  "110",
     "description":  "Extract complete design data from any website as structured JSON",
     "permissions":  [
                         "activeTab",
                         "scripting",
                         "storage",
-                        "clipboardWrite"
+                        "clipboardWrite",
+                        "debugger"
                     ],
+    "background":  {
+                       "service_worker":  "background.js",
+                       "type":  "module"
+                   },
     "action":  {
                    "default_popup":  "popup.html",
                    "default_icon":  {
