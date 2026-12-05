@@ -66,6 +66,9 @@ async function runMotionPipeline(tabId, { reloadForEntrance = false, onProgress 
     await cdp.send('Runtime.enable')
     await cdp.send('Page.enable')
     tracker = await createAnimationTracker(cdp)
+    if (!tracker.available && tracker.unavailableReason) {
+      extraLimits.push(`CDP Animation domain unavailable (${tracker.unavailableReason}); using document.getAnimations() and MutationObserver.`)
+    }
 
     if (reloadForEntrance && !cancelled) {
       onProgress('reload', 'Reloading page to capture entrance animations…')
@@ -122,6 +125,12 @@ async function runMotionPipeline(tabId, { reloadForEntrance = false, onProgress 
       interactionData,
       extraLimits
     })
+  } catch (err) {
+    return {
+      status: 'unavailable',
+      reason: err?.message || 'Motion capture failed.',
+      limits: [`Motion capture unavailable: ${err?.message || 'unexpected error'}`]
+    }
   } finally {
     if (tracker) tracker.stop()
     unsubDetach()

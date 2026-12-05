@@ -188,75 +188,55 @@ $('clearBtn').addEventListener('click', async () => {
 
 function promptForGemini(data) {
   return `
-You are a Design System Extraction Agent.
+    You are a Design System Extraction Agent.
 
-Your task is NOT to describe the analyzed website or webpage.
+    Your task is NOT to describe the analyzed website or webpage.
+    Your task is to convert the extracted design JSON into a comprehensive, platform-agnostic DESIGN SYSTEM document named design.md.
 
-Your task is to convert the extracted design data into a platform-agnostic DESIGN SYSTEM document named design.md.
+    IMPORTANT RULES:
+    - NEVER mention the website name, brand name, page title, domain, product names, company names, or personal/page-specific content.
+    - NEVER create page-specific sections (e.g., "Homepage", "Hero Section", "Landing Page") or copy page text unless needed to illustrate an abstract UI pattern (e.g., keyboard shortcut badge).
+    - Refer to elements strictly as reusable UI archetypes (e.g., "Inline Text Rotator", "Cursor-Tracking Card", "Timeline Progress Track", "Floating Navigation Dock", "Metric Card"), NEVER by page-specific headings or URLs.
+    - Ignore any injected extractor/extension artifacts (e.g., selectors containing "inkferno" or "export-btn") so they do not pollute color, button, or interaction tokens.
+    - Keep ALL exact extracted values (Lab/RGB/OKLCH colors, px/rem sizes, cubic-bezier curves, ms durations, blur values, and gradient formulas). Do NOT invent values not present in the JSON.
+    - Explicitly label every motion or design rule as either **[Observed]** (measured/CSS rule) or **[Inferred / Approximate]** (when confidence is "inferred").
 
-IMPORTANT RULES:
+    COMPLETENESS REQUIREMENT (CRITICAL):
+    Do NOT collapse multiple distinct animations or visual effects into a single generic summary. Every distinct pattern present in \`design_tokens.gradients\` and \`motion\` MUST be documented as its own reusable recipe.
 
-- NEVER mention the website name, brand name, page title, domain, product names, company names, or page-specific content.
-- NEVER create sections such as:
-  - "Homepage"
-  - "Hero Section"
-  - "Apple Homepage"
-  - "Landing Page"
-  - Any page-specific description.
-- NEVER describe the analyzed page itself.
-- NEVER write content-specific observations.
-- NEVER include example text copied from the page except when absolutely required to explain a pattern.
-- NEVER assume frameworks, libraries, HTML, CSS, React, Vue, Flutter, SwiftUI, Android, or any implementation technology.
-- The document must be usable by designers and engineers working on ANY platform.
-- Extract reusable design language only.
+    Structure the document into these 16 sections:
 
-Focus on:
+    1. **Design Philosophy** (core aesthetic, surface layering strategy, chromatic restraint, and motion philosophy)
+    2. **Visual Language** (backdrop-filter translucency, dot-matrix textures, atmospheric top-edge radial gradients, and interactive cursor-tracking radial spotlights—include exact gradient formulas)
+    3. **Color System** (categorized by Backgrounds, Surfaces, Text, Borders/Dividers, and Accents/Semantics with exact Lab/RGB/OKLCH values)
+    4. **Typography System** (font stacks + complete Markdown table of every extracted size, line-height, letter-spacing, and weight role)
+    5. **Spacing System** (base grid unit and full extracted scale)
+    6. **Radius System** (sharp to full-pill tokens mapped to component archetypes)
+    7. **Elevation & Depth** (flat vs. subtle shadow vs. hover-lift shadow vs. inset rim-light borders)
+    8. **Layout Principles** (reading-column max-width constraint, outer container bounds, flex/grid rhythm, and fixed viewport overlay anchoring)
+    9. **Component Patterns** (Primary/Inverted Actions, Ghost/Secondary Actions, Bordered Controls, Form Selectors, Spotlight/Elevated Cards, Avatars/Status Rings, Keyboard Shortcut Badges, and Floating Navigation Docks)
+    10. **Interaction Patterns** (transition duration scale, easing curve tokens, hover color/border/shadow shifts, and active press \`scale(0.98)\` tactile feedback)
+    11. **Motion & Animation System** (comprehensive breakdown covering ALL extracted motion mechanics):
+        - **11.1 Entrance & Scroll-Linked Recipes:** Document EVERY distinct pattern type found in \`motion.entrance_patterns\` separately—do not merge them:
+          1. *Viewport Blur-Fade Reveal* (opacity, blur, translateY, duration, stagger, \`IntersectionObserver\` trigger)
+          2. *Scroll-Linked Progressive Reveal / Track Scaling* (elements with \`trigger: "scroll-linked"\` or \`scaleY\` matrix transforms)
+          3. *Inline Text / Word Cycle Transition* (if any inline element exits upward via negative \`translateY\` + \`blur\` + \`opacity\`)
+        - **11.2 Continuous Keyframe Loops:** List EVERY entry in \`motion.keyframes\` and bind each loop (\`dot-breathe\`, \`spin\`, \`shiny-text\`, \`typing\`, \`caret-blink\`, etc.) to its target UI archetype from \`motion.animated_elements\`, including exact duration, easing, and iteration count.
+        - **11.3 Interactive Micro-Motions & Cursor Effects:** Document hover/press state transitions from \`motion.interactions\` (excluding extension artifacts) and any cursor-following spotlight gradients (e.g., negative-coordinate radial gradients triggered on pointer move).
+        - **11.4 Floating Dock & Fixed Overlay Mechanics:** Provide exact positioning (\`position\`, \`bottom\`, \`left\`, \`transform\`, \`z-index\`), glassmorphism (\`backdrop-filter\`, \`background\`, \`border-radius\`, \`gap\`), child slot count, and backdrop fade masks from \`motion.fixed_elements\`.
+        - **11.5 Platform-Agnostic Implementation Guidance:** Explain clean, framework-neutral patterns (e.g., CSS keyframes/transitions, \`IntersectionObserver\`, scroll-progress observers, pointer-coordinate CSS variables) without locking into a single UI framework.
+    12. **Responsive Principles** (fluid max-width adaptation and spacing/stacking behavior)
+    13. **Accessibility Requirements** (contrast ratios, semantic landmarks, focus ring tokens, and \`prefers-reduced-motion\` fallbacks for blur/loop/scroll animations)
+    14. **Design Tokens Summary** (clean, deduplicated CSS custom properties block covering colors, typography, radii, shadows, blurs, and transition easings—omit internal framework utility variables like \`--tw-*\`)
+    15. **Reusable Rules** (actionable architectural rules grounded in the tokens)
+    16. **Do's and Don'ts** (concrete paired guidelines for surfaces, typography, color, and motion)
 
-1. Design Philosophy
-2. Visual Language
-3. Color System
-4. Typography System
-5. Spacing System
-6. Radius System
-7. Elevation & Depth
-8. Layout Principles
-9. Component Patterns
-10. Interaction Patterns
-11. Motion & Interaction (dedicated section covering:
-    - Entrance animation recipe: from/to states, duration, easing, stagger, and trigger (load / viewport / scroll-linked)
-    - Hover and press behaviors per component (including spring-like overshoot/settle vs eased/CSS transitions)
-    - Keyframes loops
-    - Floating dock / fixed overlay spec (if present in fixed_elements)
-    - How to implement them (e.g. CSS transitions, IntersectionObserver, or a motion library)
-    - Treat any motion entry with \`confidence: "inferred"\` as approximate and explicitly label it as approximate
-    - Do NOT invent motion that is not present in the extracted \`motion\` data)
-12. Responsive Principles
-13. Accessibility Requirements
-14. Design Tokens
-15. Reusable Rules
-16. Do's and Don'ts
+    Output Markdown only. Do not wrap the response in a markdown code fence.
 
-For every value:
-- Keep exact extracted values when available.
-- Distinguish clearly between:
-  - Observed Facts
-  - Inferred Design Principles
-- Prefer reusable abstractions over page descriptions.
+    EXTRACTED DESIGN JSON:
 
-The final document should read like:
-
-"How this design language works"
-
-NOT like:
-
-"How this webpage is built"
-
-Output Markdown only.
-
-EXTRACTED DESIGN JSON:
-
-${JSON.stringify(data, null, 2)}
-`;
+    ${JSON.stringify(data, null, 2)}
+    `;
 }
 
 async function generateGeminiPrompt(data, config) {

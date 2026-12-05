@@ -2,13 +2,24 @@ import { CSS_PATH_FN } from './in-page-helpers.js'
 
 /**
  * Starts listening to CDP Animation.animationStarted events for the duration
- * of the capture. Returns a controller with getEvents() and stop().
+ * of the capture. Falls back gracefully if the Animation domain is not exposed
+ * by chrome.debugger (error -32601).
  */
 export async function createAnimationTracker(cdp) {
   const events = []
   const MAX_EVENTS = 300
 
-  await cdp.send('Animation.enable')
+  try {
+    await cdp.send('Animation.enable')
+  } catch (err) {
+    return {
+      available: false,
+      unavailableReason: err?.message || 'Animation domain unavailable',
+      getEvents: () => [],
+      stop: () => {}
+    }
+  }
+
   const unsub = cdp.on('Animation.animationStarted', ({ animation }) => {
     if (!animation || events.length >= MAX_EVENTS) return
     const src = animation.source || {}
@@ -28,6 +39,8 @@ export async function createAnimationTracker(cdp) {
   })
 
   return {
+    available: true,
+    unavailableReason: null,
     getEvents: () => events.slice(),
     stop: () => unsub()
   }

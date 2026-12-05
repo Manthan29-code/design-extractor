@@ -96,6 +96,9 @@ export async function cleanupInPageObservers(cdp) {
         delete window.__mxObserver;
       }
       delete window.__mx;
+      for (const el of document.querySelectorAll('[data-mx-idx]')) {
+        el.removeAttribute('data-mx-idx');
+      }
     })()`)
   } catch {
     // Ignore if page navigated or debugger already detached
