@@ -251,7 +251,7 @@ async function generateGeminiPrompt(data, config) {
       },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: promptForGemini(data) }] }],
-        generationConfig: { temperature: 0.25, maxOutputTokens: 4096 }
+        generationConfig: { temperature: 0.25, maxOutputTokens: 26384 }
       })
     }
   )
