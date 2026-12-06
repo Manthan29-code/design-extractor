@@ -1,6 +1,6 @@
 import { CSS_PATH_FN } from './in-page-helpers.js'
 
-const INTERACTION_PROPS = [
+const POINTER_PROPS = [
   'transform',
   'opacity',
   'filter',
@@ -15,10 +15,6 @@ const INTERACTION_PROPS = [
 const JS_HOVER_EVENTS = new Set(['mouseenter', 'mouseover', 'pointerenter'])
 const JS_PRESS_EVENTS = new Set(['pointerdown', 'mousedown'])
 
-/**
- * Queries DOMDebugger.getEventListeners for an element's selector to flag JS-driven
- * hover/press handlers vs pure-CSS transitions.
- */
 async function inspectJsListeners(cdp, mxIdx) {
   try {
     const evalRes = await cdp.send('Runtime.evaluate', {
@@ -31,7 +27,7 @@ async function inspectJsListeners(cdp, mxIdx) {
       objectId,
       depth: 1
     })
-    await cdp.send('Runtime.releaseObject', { objectId }).catch(() => { })
+    await cdp.send('Runtime.releaseObject', { objectId }).catch(() => {})
     const matched = new Set()
     for (const l of listeners || []) {
       if (JS_HOVER_EVENTS.has(l.type) || JS_PRESS_EVENTS.has(l.type)) {
@@ -44,11 +40,6 @@ async function inspectJsListeners(cdp, mxIdx) {
   }
 }
 
-/**
- * Collects up to 50 unique candidate interactive elements (visible prioritized),
- * deduplicated by DOM element, bounding-box center, and repeated sibling group (max 2 per group),
- * and tags each with a unique data-mx-idx attribute so it is never hovered twice.
- */
 async function collectCandidates(cdp, fixedElements) {
   const dockSelectors = new Set()
   for (const fe of fixedElements || []) {
@@ -67,7 +58,6 @@ async function collectCandidates(cdp, fixedElements) {
 
     function addEl(el, kind) {
       if (!el || seenEls.has(el)) return;
-      // Avoid hovering both a wrapper and its inner link/button at the same spot
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
       if (cs.display === 'none' || cs.visibility === 'hidden' || r.width < 4 || r.height < 4) return;
@@ -79,7 +69,6 @@ async function collectCandidates(cdp, fixedElements) {
       const sel = cssPath(el);
       if (!sel) return;
 
-      // Limit identical sibling patterns (e.g. 7 dock icons or 20 nav links) to max 2 samples
       const parentKey = (el.parentElement ? cssPath(el.parentElement) : '') + '|' + el.tagName + '|' + [...el.classList].slice(0, 2).join('.');
       const gCount = groupCounts.get(parentKey) || 0;
       if (gCount >= 2) return;
@@ -96,6 +85,7 @@ async function collectCandidates(cdp, fixedElements) {
         Boolean(el.querySelector('a[href]')) ||
         (tag === 'button' && el.type === 'submit') ||
         el.getAttribute('type') === 'submit';
+
       list.push({
         el,
         selector: sel,
@@ -109,7 +99,6 @@ async function collectCandidates(cdp, fixedElements) {
       });
     }
 
-    // 1. Dock items first
     for (const sel of dockSels) {
       try {
         const el = document.querySelector(sel);
@@ -117,12 +106,10 @@ async function collectCandidates(cdp, fixedElements) {
       } catch {}
     }
 
-    // 2. Standard interactive elements
     for (const el of document.querySelectorAll('a, button, [role="button"], [role="tab"], input, summary')) {
       addEl(el, 'control');
     }
 
-    // 3. Repeated cards (>=3 times with cursor: pointer)
     const pointerGroups = new Map();
     for (const el of document.querySelectorAll('div, li, article, section')) {
       const cs = getComputedStyle(el);
@@ -140,7 +127,6 @@ async function collectCandidates(cdp, fixedElements) {
       }
     }
 
-    // Prioritize dock items and currently visible elements, cap at 50
     list.sort((a, b) => {
       if (a.isDockItem !== b.isDockItem) return a.isDockItem ? -1 : 1;
       if (a.inViewport !== b.inViewport) return a.inViewport ? -1 : 1;
@@ -158,9 +144,6 @@ async function collectCandidates(cdp, fixedElements) {
   return candidates || []
 }
 
-/**
- * Prepares a single element (scrolls into view if needed, returns center coords and before-snapshot).
- */
 async function prepareElementSnapshot(cdp, mxIdx) {
   return cdp.evaluate(`(() => {
     const el = document.querySelector('[data-mx-idx="${mxIdx}"]');
@@ -173,9 +156,7 @@ async function prepareElementSnapshot(cdp, mxIdx) {
     if (r.width < 2 || r.height < 2) return null;
     const cs = getComputedStyle(el);
     const before = {};
-    for (const p of ${JSON.stringify(INTERACTION_PROPS)}) {
-      before[p] = cs[p];
-    }
+    for (const p of ${JSON.stringify(POINTER_PROPS)}) before[p] = cs[p];
     return {
       x: Math.round(r.left + r.width / 2),
       y: Math.round(r.top + r.height / 2),
@@ -184,9 +165,6 @@ async function prepareElementSnapshot(cdp, mxIdx) {
   })()`)
 }
 
-/**
- * Samples transform & opacity every animation frame for `durationMs` and returns final style snapshot.
- */
 async function sampleElementFrames(cdp, mxIdx, durationMs) {
   return cdp.evaluate(
     `(() => {
@@ -202,13 +180,10 @@ async function sampleElementFrames(cdp, mxIdx, durationMs) {
             transform: cs.transform,
             opacity: cs.opacity
           });
-          if (performance.now() - t0 < ${durationMs}) {
-            requestAnimationFrame(tick);
-          } else {
+          if (performance.now() - t0 < ${durationMs}) requestAnimationFrame(tick);
+          else {
             const after = {};
-            for (const p of ${JSON.stringify(INTERACTION_PROPS)}) {
-              after[p] = cs[p];
-            }
+            for (const p of ${JSON.stringify(POINTER_PROPS)}) after[p] = cs[p];
             resolve({ samples, after });
           }
         }
@@ -222,32 +197,34 @@ async function sampleElementFrames(cdp, mxIdx, durationMs) {
 function diffStyles(before, after) {
   const changed = {}
   if (!before || !after) return changed
-  for (const prop of INTERACTION_PROPS) {
-    if (before[prop] !== after[prop]) {
-      changed[prop] = [before[prop], after[prop]]
-    }
+  for (const prop of POINTER_PROPS) {
+    if (before[prop] !== after[prop]) changed[prop] = [before[prop], after[prop]]
   }
   return changed
 }
 
 /**
- * Interaction pass: tests hover (and press on non-link, non-submit elements)
- * on up to 50 candidate elements using real CDP mouse events.
+ * Pass D: Pointer pass (first 50 candidates).
+ * Tests hover (and press on non-link, non-submit elements without firing click).
  */
-export async function runInteractionPass(
+export async function runPointerPass(
   cdp,
-  { fixedElements = [], onProgress = () => { }, isCancelled = () => false } = {}
+  { fixedElements = [], onProgress = () => {}, isCancelled = () => false, maxDurationMs = 30000 } = {}
 ) {
+  const start = Date.now()
   const candidates = await collectCandidates(cdp, fixedElements)
   const visitedIds = new Set()
   const results = []
   const total = candidates.length
+  let tested = 0
 
   for (let i = 0; i < total; i++) {
     if (isCancelled() || !cdp.isAttached()) break
+    if (Date.now() - start > maxDurationMs) break
     const cand = candidates[i]
     if (visitedIds.has(cand.mxIdx)) continue
     visitedIds.add(cand.mxIdx)
+    tested++
     onProgress(i + 1, total)
 
     try {
@@ -256,13 +233,8 @@ export async function runInteractionPass(
 
       const jsHandlers = await inspectJsListeners(cdp, cand.mxIdx)
 
-      // Hover: move mouse to element center and sample rAF for ~1000ms
-      await cdp.send('Input.dispatchMouseEvent', {
-        type: 'mouseMoved',
-        x: prep.x,
-        y: prep.y
-      })
-      const hoverSample = await sampleElementFrames(cdp, cand.mxIdx, 1000)
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: prep.x, y: prep.y })
+      const hoverSample = await sampleElementFrames(cdp, cand.mxIdx, 900)
       const hoverChanged = diffStyles(prep.before, hoverSample?.after)
 
       if (Object.keys(hoverChanged).length > 0 || jsHandlers.length > 0) {
@@ -280,23 +252,13 @@ export async function runInteractionPass(
         })
       }
 
-      // Mouse out to (0, 0) and wait 250ms
-      await cdp.send('Input.dispatchMouseEvent', {
-        type: 'mouseMoved',
-        x: 0,
-        y: 0
-      })
-      await new Promise(r => setTimeout(r, 250))
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
+      await new Promise(r => setTimeout(r, 200))
 
-      // Press state on non-link, non-submit elements only (avoid destructive navigation/submits)
       if (!cand.isLinkOrSubmit && !isCancelled() && cdp.isAttached()) {
         const pressPrep = await prepareElementSnapshot(cdp, cand.mxIdx)
         if (pressPrep) {
-          await cdp.send('Input.dispatchMouseEvent', {
-            type: 'mouseMoved',
-            x: pressPrep.x,
-            y: pressPrep.y
-          })
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pressPrep.x, y: pressPrep.y })
           await cdp.send('Input.dispatchMouseEvent', {
             type: 'mousePressed',
             x: pressPrep.x,
@@ -304,13 +266,8 @@ export async function runInteractionPass(
             button: 'left',
             clickCount: 1
           })
-          const pressSample = await sampleElementFrames(cdp, cand.mxIdx, 400)
-          // Move away before mouseReleased so pointerdown/whileTap/:active is captured without firing a click
-          await cdp.send('Input.dispatchMouseEvent', {
-            type: 'mouseMoved',
-            x: 0,
-            y: 0
-          })
+          const pressSample = await sampleElementFrames(cdp, cand.mxIdx, 350)
+          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 })
           await cdp.send('Input.dispatchMouseEvent', {
             type: 'mouseReleased',
             x: 0,
@@ -318,7 +275,7 @@ export async function runInteractionPass(
             button: 'left',
             clickCount: 1
           })
-          await new Promise(r => setTimeout(r, 150))
+          await new Promise(r => setTimeout(r, 120))
 
           const pressChanged = diffStyles(pressPrep.before, pressSample?.after)
           if (Object.keys(pressChanged).length > 0) {
@@ -338,12 +295,12 @@ export async function runInteractionPass(
         }
       }
     } catch {
-      // Skip individual element errors so remaining candidates still run
+      // Skip individual element errors
     }
   }
 
   return {
-    interactionsTested: total,
+    interactionsTested: tested,
     rawInteractions: results
   }
 }

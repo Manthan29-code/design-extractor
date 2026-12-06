@@ -1,45 +1,37 @@
-/**
- * Pure-JS motion analyzer: transforms raw CDP/in-page capture data into the
- * compact, deduped, LLM-friendly `motion` section for JSON schema v2.1.
- */
+import { TRACKED_PROPS } from './behavior.js'
 
-const MAX_ANIMATED_ELEMENTS = 30
-const MAX_TRANSITION_GROUPS = 30
-const MAX_ENTRANCE_PATTERNS = 30
+const MAX_BEHAVIORS = 60
 const MAX_INTERACTIONS = 50
+const MAX_TRANSITION_GROUPS = 30
 
-/**
- * Extracts a scalar motion metric (scale or translate magnitude) from a CSS transform matrix.
- * Returns null if transform is 'none' or unparseable.
- */
 export function parseTransformScalar(transform) {
-  if (!transform || transform === 'none') return { scale: 1, translate: 0 }
+  if (!transform || transform === 'none') return { scale: 1, translate: 0, translateY: 0 }
   const m2d = transform.match(/^matrix\(([^)]+)\)$/)
   if (m2d) {
     const nums = m2d[1].split(',').map(n => parseFloat(n.trim()))
     if (nums.length === 6 && nums.every(n => !Number.isNaN(n))) {
       const [a, b, c, d, tx, ty] = nums
-      const scale = Math.hypot(a, b) || Math.hypot(c, d) || 1
-      const translate = Math.hypot(tx, ty)
-      return { scale, translate }
+      return {
+        scale: +(Math.hypot(a, b) || Math.hypot(c, d) || 1).toFixed(4),
+        translate: +Math.hypot(tx, ty).toFixed(2),
+        translateY: +ty.toFixed(2)
+      }
     }
   }
   const m3d = transform.match(/^matrix3d\(([^)]+)\)$/)
   if (m3d) {
     const nums = m3d[1].split(',').map(n => parseFloat(n.trim()))
     if (nums.length === 16 && nums.every(n => !Number.isNaN(n))) {
-      const scale = Math.hypot(nums[0], nums[1], nums[2]) || 1
-      const translate = Math.hypot(nums[12], nums[13], nums[14])
-      return { scale, translate }
+      return {
+        scale: +(Math.hypot(nums[0], nums[1], nums[2]) || 1).toFixed(4),
+        translate: +Math.hypot(nums[12], nums[13], nums[14]).toFixed(2),
+        translateY: +nums[13].toFixed(2)
+      }
     }
   }
   return null
 }
 
-/**
- * Analyzes a time series of { t, transform, opacity } samples for spring-like overshoot.
- * Never claims stiffness or damping values.
- */
 export function analyzeCurve(samples) {
   if (!Array.isArray(samples) || samples.length < 3) {
     return { overshootPct: 0, settleMs: 0 }
@@ -48,7 +40,6 @@ export function analyzeCurve(samples) {
   const parsed = samples.map(s => parseTransformScalar(s.transform)).filter(Boolean)
   if (parsed.length < 3) return { overshootPct: 0, settleMs: 0 }
 
-  // Pick whichever axis moved more: scale or translate
   const scales = parsed.map(p => p.scale)
   const translates = parsed.map(p => p.translate)
   const scaleSpan = Math.max(...scales) - Math.min(...scales)
@@ -64,11 +55,9 @@ export function analyzeCurve(samples) {
 
   let overshoot = 0
   if (delta >= 0) {
-    const peak = Math.max(...values)
-    overshoot = Math.max(0, (peak - final) / denom)
+    overshoot = Math.max(0, (Math.max(...values) - final) / denom)
   } else {
-    const trough = Math.min(...values)
-    overshoot = Math.max(0, (final - trough) / denom)
+    overshoot = Math.max(0, (final - Math.min(...values)) / denom)
   }
 
   const threshold = denom * 0.02
@@ -87,6 +76,17 @@ export function analyzeCurve(samples) {
   }
 }
 
+function compactObject(obj) {
+  const out = {}
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined || v === null || v === '') continue
+    if (Array.isArray(v) && v.length === 0) continue
+    if (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0) continue
+    out[k] = v
+  }
+  return out
+}
+
 function rankCounts(items, limit = MAX_TRANSITION_GROUPS) {
   const map = new Map()
   for (const item of items) {
@@ -97,17 +97,6 @@ function rankCounts(items, limit = MAX_TRANSITION_GROUPS) {
     .sort((a, b) => b[1] - a[1])
     .slice(0, limit)
     .map(([value, count]) => ({ value, count }))
-}
-
-function compactObject(obj) {
-  const out = {}
-  for (const [k, v] of Object.entries(obj)) {
-    if (v === undefined || v === null || v === '') continue
-    if (Array.isArray(v) && v.length === 0) continue
-    if (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 0) continue
-    out[k] = v
-  }
-  return out
 }
 
 function classifyFixedElement(fe) {
@@ -134,204 +123,323 @@ function classifyFixedElement(fe) {
   return fe.position
 }
 
-function buildEntrancePatterns({ mutations, hiddenAtRest, startedEvents, liveSnapshot, scrollLinked }) {
-  const patterns = []
-  const hiddenMap = new Map((hiddenAtRest || []).map(h => [h.selector, h]))
-  const animBySelector = new Map()
+function extractNumericVal(prop, val) {
+  if (prop === 'opacity') {
+    const n = parseFloat(val)
+    return Number.isNaN(n) ? null : +n.toFixed(3)
+  }
+  if (prop === 'filter') {
+    const m = String(val).match(/blur\(([0-9.]+)px\)/)
+    return m ? `blur(${m[1]}px)` : val
+  }
+  return val
+}
 
-  for (const ev of startedEvents || []) {
-    if (ev.selector && !animBySelector.has(ev.selector)) {
-      animBySelector.set(ev.selector, ev)
+function computeChangedProps(series) {
+  const first = series[0]
+  const last = series[series.length - 1]
+  const changed = {}
+  const changedKeys = []
+
+  for (const prop of TRACKED_PROPS) {
+    if (first[prop] === last[prop]) continue
+    if (prop === 'opacity') {
+      const a = parseFloat(first.opacity)
+      const b = parseFloat(last.opacity)
+      if (!Number.isNaN(a) && !Number.isNaN(b) && Math.abs(a - b) <= 0.05) continue
+    }
+    changedKeys.push(prop)
+    changed[prop] = {
+      from: extractNumericVal(prop, first[prop]),
+      to: extractNumericVal(prop, last[prop])
     }
   }
-  for (const live of liveSnapshot || []) {
-    if (live.target && !animBySelector.has(live.target)) {
-      animBySelector.set(live.target, {
-        duration: live.timing?.duration,
-        easing: live.timing?.easing,
-        delay: live.timing?.delay
+  return { changed, changedKeys }
+}
+
+/**
+ * Fits scroll windowVh {start, end} at 10% and 90% progress, plus edge effect detection.
+ */
+function fitScrollWindow(series, primaryProp) {
+  if (!series || series.length < 2) return {}
+  const firstVal = series[0][primaryProp]
+  const lastVal = series[series.length - 1][primaryProp]
+
+  let startVh = series[0].topVh
+  let endVh = series[series.length - 1].topVh
+
+  if (primaryProp === 'opacity') {
+    const a = parseFloat(firstVal)
+    const b = parseFloat(lastVal)
+    const span = b - a
+    if (!Number.isNaN(span) && Math.abs(span) > 0.05) {
+      const s10 = series.find(s => Math.abs((parseFloat(s.opacity) - a) / span) >= 0.1)
+      const s90 = series.find(s => Math.abs((parseFloat(s.opacity) - a) / span) >= 0.9)
+      if (s10) startVh = s10.topVh
+      if (s90) endVh = s90.topVh
+    }
+  } else {
+    const firstMoved = series.find(s => s[primaryProp] !== firstVal)
+    const lastBeforeEnd = [...series].reverse().find(s => s[primaryProp] !== lastVal)
+    if (firstMoved) startVh = firstMoved.topVh
+    if (lastBeforeEnd) endVh = lastBeforeEnd.topVh
+  }
+
+  // Edge effect: neutral mid-viewport (0.25..0.75) and non-neutral near top (<0.2) or bottom (>0.8)
+  let edge = null
+  const midSamples = series.filter(s => s.topVh >= 0.25 && s.topVh <= 0.75)
+  const topSamples = series.filter(s => s.topVh < 0.2)
+  const botSamples = series.filter(s => s.topVh > 0.8)
+  if (midSamples.length > 0 && (topSamples.length > 0 || botSamples.length > 0)) {
+    const midOp = parseFloat(midSamples[0].opacity)
+    const topOp = topSamples.length ? parseFloat(topSamples[0].opacity) : midOp
+    const botOp = botSamples.length ? parseFloat(botSamples[botSamples.length - 1].opacity) : midOp
+    if (midOp >= 0.95 && topOp < 0.85) edge = 'top'
+    else if (midOp >= 0.95 && botOp < 0.85) edge = 'bottom'
+  }
+
+  return {
+    windowVh: { start: +Number(startVh).toFixed(2), end: +Number(endVh).toFixed(2) },
+    edge
+  }
+}
+
+/**
+ * Analyzes MutationObserver text log for text-rotator, live-counter, and typewriter patterns.
+ */
+export function analyzeTextDynamics(textLog) {
+  if (!Array.isArray(textLog) || textLog.length < 3) return []
+  const bySel = new Map()
+  for (const entry of textLog) {
+    if (!entry.sel || !entry.text) continue
+    if (!bySel.has(entry.sel)) bySel.set(entry.sel, [])
+    const arr = bySel.get(entry.sel)
+    if (arr.length === 0 || arr[arr.length - 1].text !== entry.text) {
+      arr.push(entry)
+    }
+  }
+
+  const dynamics = []
+  for (const [selector, events] of bySel.entries()) {
+    if (events.length < 3) continue
+    const spanMs = events[events.length - 1].t - events[0].t
+    if (spanMs <= 0) continue
+    const hz = (events.length - 1) / (spanMs / 1000)
+
+    const allNumeric = events.every(e => /^[\d.,+\-%$\s]+$/.test(e.text))
+    if (allNumeric && hz >= 10) {
+      const sample = events[events.length - 1].text
+      const decMatch = sample.match(/\.(\d+)/)
+      dynamics.push({
+        selector,
+        kind: 'live-counter',
+        updateHz: +hz.toFixed(1),
+        decimals: decMatch ? decMatch[1].length : 0,
+        confidence: 'inferred'
+      })
+      continue
+    }
+
+    // Typewriter: monotonic prefix growth
+    let prefixSteps = 0
+    for (let i = 1; i < events.length; i++) {
+      if (events[i].text.startsWith(events[i - 1].text) && events[i].text.length > events[i - 1].text.length) {
+        prefixSteps++
+      }
+    }
+    if (prefixSteps >= 3 && prefixSteps / (events.length - 1) >= 0.7) {
+      dynamics.push({
+        selector,
+        kind: 'typewriter',
+        finalTextLength: events[events.length - 1].text.length,
+        durationMs: Math.round(spanMs),
+        confidence: 'inferred'
+      })
+      continue
+    }
+
+    // Text rotator: few distinct values cycling
+    const distinct = [...new Set(events.map(e => e.text))]
+    if (distinct.length >= 2 && distinct.length <= 8 && events.length > distinct.length) {
+      const intervalMs = Math.round(spanMs / (events.length - 1))
+      dynamics.push({
+        selector,
+        kind: 'text-rotator',
+        values: distinct.slice(0, 6),
+        intervalMs,
+        confidence: 'inferred'
       })
     }
   }
 
-  // Group mutations by parentSel within ~1.5s windows
-  const byParent = new Map()
-  for (const m of mutations || []) {
-    if (!m.sel) continue
-    const key = m.parentSel || m.sel
-    if (!byParent.has(key)) byParent.set(key, [])
-    byParent.get(key).push(m)
-  }
+  return dynamics.slice(0, 15)
+}
 
-  for (const [parentSel, groupMuts] of byParent.entries()) {
-    if (patterns.length >= MAX_ENTRANCE_PATTERNS) break
-    groupMuts.sort((a, b) => a.t - b.t)
+function buildBehaviors({ declarativeData, startedEvents, movers }) {
+  const behaviors = []
+  const seenDecl = new Set()
 
-    // Split into clusters separated by > 1500ms
-    const clusters = []
-    let current = []
-    for (const m of groupMuts) {
-      if (current.length > 0 && m.t - current[current.length - 1].t > 1500) {
-        clusters.push(current)
-        current = []
+  // Index declarative/WAAPI animations by selector for matching & source attribution
+  const declBySelector = new Map()
+  for (const live of declarativeData.liveAnimations || []) {
+    if (!live.target) continue
+    const isScrollTimeline = live.timeline === 'ScrollTimeline' || live.timeline === 'ViewTimeline'
+    const source = isScrollTimeline
+      ? 'css-scroll-timeline'
+      : live.animationName
+        ? 'css-animation'
+        : 'waapi'
+    declBySelector.set(live.target, {
+      source,
+      durationMs: live.timing?.duration ? Math.round(Number(live.timing.duration)) : null,
+      easing: live.timing?.easing || undefined
+    })
+
+    if (isScrollTimeline && behaviors.length < MAX_BEHAVIORS) {
+      const key = `tl:${live.target}:${live.animationName || ''}`
+      if (!seenDecl.has(key)) {
+        seenDecl.add(key)
+        behaviors.push(
+          compactObject({
+            group: live.target,
+            dependsOn: 'scroll',
+            source: 'css-scroll-timeline',
+            reversible: true,
+            durationMs: live.timing?.duration ? Math.round(Number(live.timing.duration)) : null,
+            easing: live.timing?.easing || undefined,
+            confidence: 'measured'
+          })
+        )
       }
-      current.push(m)
-    }
-    if (current.length > 0) clusters.push(current)
-
-    for (const cluster of clusters) {
-      if (patterns.length >= MAX_ENTRANCE_PATTERNS) break
-      const byEl = new Map()
-      for (const m of cluster) {
-        if (!byEl.has(m.sel)) byEl.set(m.sel, [])
-        byEl.get(m.sel).push(m)
-      }
-
-      const firstEl = [...byEl.keys()][0]
-      const firstSamples = byEl.get(firstEl)
-      const initial = hiddenMap.get(firstEl) || firstSamples[0]
-      const final = firstSamples[firstSamples.length - 1]
-
-      const changed =
-        initial.opacity !== final.opacity ||
-        initial.transform !== final.transform ||
-        initial.filter !== final.filter
-      if (!changed) continue
-
-      // Compute stagger between consecutive siblings
-      const startTimes = [...byEl.values()].map(arr => arr[0].t).sort((a, b) => a - b)
-      const gaps = []
-      for (let i = 1; i < startTimes.length; i++) {
-        const gap = Math.round(startTimes[i] - startTimes[i - 1])
-        if (gap > 0 && gap < 1000) gaps.push(gap)
-      }
-      gaps.sort((a, b) => a - b)
-      const staggerMs = gaps.length > 0 ? gaps[Math.floor(gaps.length / 2)] : 0
-
-      const matchedAnim = animBySelector.get(firstEl)
-      const observedDuration = Math.round(
-        firstSamples[firstSamples.length - 1].t - firstSamples[0].t
-      )
-      const durationMs = matchedAnim?.duration ? Math.round(Number(matchedAnim.duration)) : observedDuration
-      const confidence = matchedAnim?.duration ? 'measured' : 'inferred'
-
-      patterns.push(
-        compactObject({
-          group: parentSel,
-          from: {
-            opacity: initial.opacity,
-            filter: initial.filter !== 'none' ? initial.filter : undefined,
-            transform: initial.transform !== 'none' ? initial.transform : undefined
-          },
-          to: {
-            opacity: final.opacity,
-            filter: final.filter !== 'none' ? final.filter : undefined,
-            transform: final.transform !== 'none' ? final.transform : undefined
-          },
-          durationMs,
-          easing: matchedAnim?.easing || undefined,
-          staggerMs: staggerMs || undefined,
-          trigger: hiddenMap.has(firstEl) ? 'viewport' : 'load',
-          elementCount: byEl.size,
-          confidence
-        })
-      )
     }
   }
 
-  for (const sl of scrollLinked || []) {
-    if (patterns.length >= MAX_ENTRANCE_PATTERNS) break
-    patterns.push(
+  for (const ca of declarativeData.cssAnimations || []) {
+    if (ca.selector && !declBySelector.has(ca.selector)) {
+      const isScrollTl = ca.timeline && ca.timeline !== 'auto'
+      declBySelector.set(ca.selector, {
+        source: isScrollTl ? 'css-scroll-timeline' : 'css-animation',
+        durationMs: parseFloat(ca.duration) * (ca.duration.endsWith('ms') ? 1 : 1000) || null,
+        easing: ca.easing
+      })
+    }
+  }
+
+  for (const ev of startedEvents || []) {
+    if (ev.selector && !declBySelector.has(ev.selector)) {
+      declBySelector.set(ev.selector, {
+        source: ev.type === 'WebAnimation' ? 'waapi' : 'css-animation',
+        durationMs: ev.duration ? Math.round(Number(ev.duration)) : null,
+        easing: ev.easing || undefined
+      })
+    }
+  }
+
+  // Structural grouping of behavioral movers: parentSel + tag + changedKeys
+  const groups = new Map()
+  for (const m of movers || []) {
+    const { changed, changedKeys } = computeChangedProps(m.series)
+    if (changedKeys.length === 0) continue
+    const groupKey = `${m.parentSel || m.selector}|${m.tag}|${changedKeys.join(',')}|${m.dependsOn}|${m.reversible}`
+    if (!groups.has(groupKey)) {
+      groups.set(groupKey, [])
+    }
+    groups.get(groupKey).push({ ...m, changed, changedKeys })
+  }
+
+  for (const members of groups.values()) {
+    if (behaviors.length >= MAX_BEHAVIORS) break
+    const rep = members[0]
+    const decl = declBySelector.get(rep.selector)
+    const primaryProp = rep.changedKeys[0]
+
+    let windowVh
+    let edge = null
+    let perItemOffset
+    let durationMs = decl?.durationMs ?? null
+    let easing = decl?.easing || 'eased'
+
+    if (rep.dependsOn === 'scroll') {
+      const fit = fitScrollWindow(rep.series, primaryProp)
+      windowVh = fit.windowVh
+      edge = fit.edge
+
+      if (members.length >= 5) {
+        const starts = members.map(m => fitScrollWindow(m.series, primaryProp).windowVh?.start ?? 0)
+        const deltas = []
+        for (let i = 1; i < starts.length; i++) {
+          const d = Math.abs(starts[i] - starts[i - 1])
+          if (d > 0.005) deltas.push(d)
+        }
+        if (deltas.length > 0) {
+          deltas.sort((a, b) => a - b)
+          perItemOffset = { unit: 'vh', value: +deltas[Math.floor(deltas.length / 2)].toFixed(3) }
+        }
+      }
+    } else if (rep.dependsOn === 'time') {
+      const s = rep.series
+      if (!durationMs && s.length >= 2) {
+        durationMs = Math.round((s[s.length - 1].t || 0) - (s[0].t || 0))
+      }
+      const curve = analyzeCurve(s)
+      if (curve.overshootPct > 3 && !decl) {
+        easing = 'spring-like'
+      }
+    }
+
+    behaviors.push(
       compactObject({
-        group: sl.selector,
-        from: sl.from,
-        to: sl.to,
-        trigger: 'scroll-linked',
-        elementCount: 1,
-        confidence: 'inferred'
+        group: rep.parentSel || rep.selector,
+        dependsOn: rep.dependsOn,
+        source: decl ? decl.source : 'js-driven',
+        reversible: rep.reversible,
+        properties: rep.changed,
+        windowVh,
+        durationMs,
+        easing,
+        perItemOffset,
+        itemCount: members.length,
+        edge,
+        evidence:
+          members.length > 2
+            ? [members[0].selector, members[Math.floor(members.length / 2)].selector, members[members.length - 1].selector]
+            : [rep.selector],
+        confidence: decl ? 'measured' : 'inferred'
       })
     )
   }
 
-  return patterns
+  return behaviors
 }
 
 export function analyzeMotion({
   mode = 'attached-no-reload',
   durationMs = 0,
-  staticData = {},
-  liveSnapshot = [],
+  declarativeData = {},
+  fixedData = {},
   startedEvents = [],
-  scrollData = {},
-  interactionData = {},
+  behaviorData = {},
+  pointerData = {},
   extraLimits = []
 }) {
-  const animatedElements = []
-  const seenAnimated = new Set()
-
-  for (const ku of staticData.keyframeUsers || []) {
-    if (animatedElements.length >= MAX_ANIMATED_ELEMENTS) break
-    const key = `css:${ku.selector}:${ku.name}`
-    if (seenAnimated.has(key)) continue
-    seenAnimated.add(key)
-    animatedElements.push(
-      compactObject({
-        selector: ku.selector,
-        source: 'css-animation',
-        keyframesName: ku.name,
-        duration: ku.duration,
-        easing: ku.easing,
-        delay: ku.delay !== '0s' ? ku.delay : undefined,
-        iterations: ku.iterations !== '1' ? ku.iterations : undefined
-      })
-    )
-  }
-
-  for (const live of liveSnapshot || []) {
-    if (animatedElements.length >= MAX_ANIMATED_ELEMENTS) break
-    const key = `waapi:${live.target}:${live.animationName || ''}`
-    if (!live.target || seenAnimated.has(key)) continue
-    seenAnimated.add(key)
-    animatedElements.push(
-      compactObject({
-        selector: live.target,
-        source: live.animationName ? 'css-animation' : 'waapi',
-        keyframesName: live.animationName || undefined,
-        duration: live.timing?.duration ? `${Math.round(live.timing.duration)}ms` : undefined,
-        easing: live.timing?.easing || undefined,
-        delay: live.timing?.delay ? `${Math.round(live.timing.delay)}ms` : undefined,
-        iterations:
-          live.timing?.iterations && live.timing.iterations !== 1
-            ? String(live.timing.iterations)
-            : undefined
-      })
-    )
-  }
-
-  for (const st of staticData.scrollTimelines || []) {
-    if (animatedElements.length >= MAX_ANIMATED_ELEMENTS) break
-    animatedElements.push(
-      compactObject({
-        selector: st.selector,
-        source: 'css-animation',
-        keyframesName: st.animationName !== 'none' ? st.animationName : undefined,
-        duration: st.duration,
-        trigger: 'scroll-timeline'
-      })
-    )
-  }
-
-  const transitions = staticData.transitions || []
+  const transitions = declarativeData.transitions || []
   const transitionTokens = {
     durations: rankCounts(transitions.map(t => t.duration)),
     easings: rankCounts(transitions.map(t => t.easing)),
     delays: rankCounts(transitions.map(t => t.delay).filter(d => d && d !== '0s'))
   }
 
+  const behaviors = buildBehaviors({
+    declarativeData,
+    startedEvents,
+    movers: behaviorData.movers || []
+  })
+
+  const textDynamics = analyzeTextDynamics(behaviorData.textLog || [])
+
   const interactions = []
   const dockHoverBySel = new Map()
-
-  for (const raw of (interactionData.rawInteractions || []).slice(0, MAX_INTERACTIONS)) {
+  for (const raw of (pointerData.rawInteractions || []).slice(0, MAX_INTERACTIONS)) {
     const curve = analyzeCurve(raw.samples)
     const isCubicBezier =
       raw.hasCssTransition &&
@@ -351,18 +459,15 @@ export function analyzeMotion({
       jsHandlers: raw.jsHandlers,
       confidence: isSpringLike ? 'inferred' : raw.hasCssTransition ? 'measured' : 'inferred'
     })
-
     interactions.push(entry)
     if (raw.isDockItem && raw.state === 'hover') {
       dockHoverBySel.set(raw.selector, entry)
     }
   }
 
-  const fixedElements = (staticData.fixedElements || []).slice(0, 15).map(fe => {
+  const fixedElements = (fixedData.fixedElements || []).slice(0, 15).map(fe => {
     const role = classifyFixedElement(fe)
-    const dockHover = (fe.children || [])
-      .map(ch => dockHoverBySel.get(ch.selector))
-      .find(Boolean)
+    const dockHover = (fe.children || []).map(ch => dockHoverBySel.get(ch.selector)).find(Boolean)
     return compactObject({
       role,
       selector: fe.selector,
@@ -373,7 +478,7 @@ export function analyzeMotion({
         zIndex: fe.zIndex !== 'auto' ? fe.zIndex : undefined,
         backdropFilter: fe.backdropFilter !== 'none' ? fe.backdropFilter : undefined,
         borderRadius: fe.borderRadius !== '0px' ? fe.borderRadius : undefined,
-        background: fe.background,
+        backgroundColor: fe.backgroundColor,
         gap: fe.gap !== 'normal' ? fe.gap : undefined
       }),
       children: fe.childCount,
@@ -388,33 +493,32 @@ export function analyzeMotion({
     })
   })
 
-  const entrancePatterns = buildEntrancePatterns({
-    mutations: scrollData.mutations || [],
-    hiddenAtRest: staticData.hiddenAtRest || [],
-    startedEvents,
-    liveSnapshot,
-    scrollLinked: scrollData.scrollLinked || []
-  })
-
   const limits = [...extraLimits]
   if (mode === 'attached-no-reload') {
-    limits.push('Entrance animations that finished before capture were not observable (no reload).')
+    limits.push('Load-time entrance animations that finished before capture were not observable (no reload).')
+  }
+  const mf = fixedData.mediaFlags || {}
+  if (mf.canvasCount > 0 || mf.webglCount > 0 || mf.videoCount > 0) {
+    limits.push(
+      `Detected non-CSS animated media (${mf.canvasCount || 0} canvas, ${mf.webglCount || 0} WebGL, ${mf.videoCount || 0} video); canvas/WebGL/video motion cannot be extracted as CSS.`
+    )
   }
   limits.push('Spring detection is approximate (overshoot/settle time); stiffness and damping are not computed.')
 
   return compactObject({
-    status: extraLimits.some(l => l.includes('cancelled')) ? 'partial' : 'ok',
+    status: extraLimits.some(l => l.includes('cancelled') || l.includes('failed')) ? 'partial' : 'ok',
     capture: {
       mode,
       durationMs: Math.round(durationMs),
-      interactionsTested: interactionData.interactionsTested || 0
+      interactionsTested: pointerData.interactionsTested || 0
     },
-    keyframes: (staticData.keyframes || []).slice(0, 40),
-    animated_elements: animatedElements,
+    keyframes: (declarativeData.keyframes || []).slice(0, 40),
     transition_tokens: transitionTokens,
-    entrance_patterns: entrancePatterns,
+    behaviors,
+    text_dynamics: textDynamics,
     fixed_elements: fixedElements,
     interactions,
+    decorations: fixedData.decorations || [],
     limits: [...new Set(limits)]
   })
 }

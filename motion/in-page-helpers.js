@@ -1,6 +1,7 @@
 /**
  * Shared in-page helper snippets evaluated via CDP Runtime.evaluate.
- * Kept in one place so all motion passes use identical selector generation and cleanup.
+ * Kept in one place so all motion passes use identical selector generation,
+ * shadow/iframe walking, and teardown.
  */
 
 export const CSS_PATH_FN = `
@@ -36,57 +37,23 @@ function cssPath(el) {
 }
 `.trim()
 
-/**
- * Installs window.__mx mutation observer in the page to record style/class changes
- * during scroll sweep and interactions.
- */
-export async function installMutationObserver(cdp) {
-  await cdp.evaluate(`(() => {
-    ${CSS_PATH_FN}
-    if (window.__mxObserver) {
-      try { window.__mxObserver.disconnect(); } catch {}
+export const WALK_FN = `
+function* walk(root) {
+  if (!root) return;
+  for (const el of root.querySelectorAll('*')) {
+    yield el;
+    if (el.shadowRoot) yield* walk(el.shadowRoot);
+    if (el.tagName === 'IFRAME') {
+      try {
+        if (el.contentDocument) yield* walk(el.contentDocument);
+      } catch {}
     }
-    window.__mx = [];
-    window.__mxObserver = new MutationObserver(muts => {
-      for (const m of muts) {
-        const el = m.target;
-        if (!el || el.nodeType !== 1) continue;
-        const cs = getComputedStyle(el);
-        const parentSel = el.parentElement ? cssPath(el.parentElement) : null;
-        window.__mx.push({
-          t: performance.now(),
-          sel: cssPath(el),
-          parentSel,
-          opacity: cs.opacity,
-          filter: cs.filter,
-          transform: cs.transform
-        });
-      }
-    });
-    window.__mxObserver.observe(document.documentElement, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['style', 'class']
-    });
-  })()`)
+  }
 }
+`.trim()
 
 /**
- * Reads and clears accumulated mutations from window.__mx without removing the observer.
- */
-export async function drainMutations(cdp) {
-  return (
-    (await cdp.evaluate(`(() => {
-      if (!Array.isArray(window.__mx)) return [];
-      const items = window.__mx.slice();
-      window.__mx.length = 0;
-      return items;
-    })()`)) || []
-  )
-}
-
-/**
- * Disconnects the injected MutationObserver and deletes all window.__mx* globals.
+ * Disconnects any injected observers and removes all temporary globals/attributes.
  */
 export async function cleanupInPageObservers(cdp) {
   try {
@@ -95,7 +62,13 @@ export async function cleanupInPageObservers(cdp) {
         try { window.__mxObserver.disconnect(); } catch {}
         delete window.__mxObserver;
       }
+      if (window.__mxTextObs) {
+        try { window.__mxTextObs.disconnect(); } catch {}
+        delete window.__mxTextObs;
+      }
       delete window.__mx;
+      delete window.__mxTextLog;
+      delete window.__mxBehaviorEls;
       for (const el of document.querySelectorAll('[data-mx-idx]')) {
         el.removeAttribute('data-mx-idx');
       }

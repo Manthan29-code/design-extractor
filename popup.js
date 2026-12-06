@@ -12,7 +12,7 @@ const extractBtn = $('extractBtn'),
   motionProgress = $('motionProgress'),
   motionDetail = $('motionDetail')
 
-const MOTION_STEPS = ['static', 'live', 'scroll', 'interactions']
+const MOTION_STEPS = ['declarative', 'fixed', 'time', 'scroll', 'fine', 'pointer', 'analysis']
 
 function updateMotionProgress(step, detail) {
   motionProgress.style.display = 'block'
@@ -21,7 +21,7 @@ function updateMotionProgress(step, detail) {
   for (const el of motionProgress.querySelectorAll('.step')) {
     const idx = MOTION_STEPS.indexOf(el.dataset.step)
     el.className = 'step'
-    if (step === 'analyze' || (activeIdx >= 0 && idx < activeIdx)) {
+    if (step === 'done' || (activeIdx >= 0 && idx < activeIdx)) {
       el.classList.add('done')
     } else if (idx === activeIdx) {
       el.classList.add('active')
@@ -216,15 +216,13 @@ function promptForGemini(data) {
     8. **Layout Principles** (reading-column max-width constraint, outer container bounds, flex/grid rhythm, and fixed viewport overlay anchoring)
     9. **Component Patterns** (Primary/Inverted Actions, Ghost/Secondary Actions, Bordered Controls, Form Selectors, Spotlight/Elevated Cards, Avatars/Status Rings, Keyboard Shortcut Badges, and Floating Navigation Docks)
     10. **Interaction Patterns** (transition duration scale, easing curve tokens, hover color/border/shadow shifts, and active press \`scale(0.98)\` tactile feedback)
-    11. **Motion & Animation System** (comprehensive breakdown covering ALL extracted motion mechanics):
-        - **11.1 Entrance & Scroll-Linked Recipes:** Document EVERY distinct pattern type found in \`motion.entrance_patterns\` separately—do not merge them:
-          1. *Viewport Blur-Fade Reveal* (opacity, blur, translateY, duration, stagger, \`IntersectionObserver\` trigger)
-          2. *Scroll-Linked Progressive Reveal / Track Scaling* (elements with \`trigger: "scroll-linked"\` or \`scaleY\` matrix transforms)
-          3. *Inline Text / Word Cycle Transition* (if any inline element exits upward via negative \`translateY\` + \`blur\` + \`opacity\`)
-        - **11.2 Continuous Keyframe Loops:** List EVERY entry in \`motion.keyframes\` and bind each loop (\`dot-breathe\`, \`spin\`, \`shiny-text\`, \`typing\`, \`caret-blink\`, etc.) to its target UI archetype from \`motion.animated_elements\`, including exact duration, easing, and iteration count.
-        - **11.3 Interactive Micro-Motions & Cursor Effects:** Document hover/press state transitions from \`motion.interactions\` (excluding extension artifacts) and any cursor-following spotlight gradients (e.g., negative-coordinate radial gradients triggered on pointer move).
-        - **11.4 Floating Dock & Fixed Overlay Mechanics:** Provide exact positioning (\`position\`, \`bottom\`, \`left\`, \`transform\`, \`z-index\`), glassmorphism (\`backdrop-filter\`, \`background\`, \`border-radius\`, \`gap\`), child slot count, and backdrop fade masks from \`motion.fixed_elements\`.
-        - **11.5 Platform-Agnostic Implementation Guidance:** Explain clean, framework-neutral patterns (e.g., CSS keyframes/transitions, \`IntersectionObserver\`, scroll-progress observers, pointer-coordinate CSS variables) without locking into a single UI framework.
+    11. **Motion & Interaction** (comprehensive breakdown covering ALL extracted motion mechanics):
+        - **11.1 Behavioral Motion Recipes (\`motion.behaviors\`):** Describe each behavior abstractly (what moves, when, how): \`from\`/\`to\` property values, \`durationMs\` or scroll \`windowVh\`, \`easing\`, stagger (\`perItemOffset\`), trigger (\`dependsOn\`), \`reversible\` (scroll-scrubbed) vs one-shot, and \`edge\` effects. Label \`js-driven\` and \`confidence: "inferred"\` values as **[Inferred / Approximate]**.
+        - **11.2 Keyframe Loops & Transition Tokens (\`motion.keyframes\`, \`motion.transition_tokens\`):** List EVERY entry in \`motion.keyframes\` and transition duration/easing/delay tokens.
+        - **11.3 Hover & Press Interactions (\`motion.interactions\`):** Document hover/press state transitions per component archetype (\`spring-like\` overshoot/settle vs \`eased\`/\`css\`), excluding extension artifacts.
+        - **11.4 Text Dynamics & Static Decorations (\`motion.text_dynamics\`, \`motion.decorations\`):** Document text rotators, live counters, typewriters, and decorative gradient/mask/backdrop/blend layers.
+        - **11.5 Floating Dock & Fixed Overlay Spec (\`motion.fixed_elements\`):** Exact positioning, glassmorphism, child slot count, and hover behavior.
+        - **11.6 Implementation Guidance:** Suggest CSS transitions/keyframes, \`animation-timeline: view()\` or scroll-driven JS for \`reversible: true\` scrubbed effects, and \`IntersectionObserver\` for one-shot reveals. Do NOT invent motion that isn't in the data.
     12. **Responsive Principles** (fluid max-width adaptation and spacing/stacking behavior)
     13. **Accessibility Requirements** (contrast ratios, semantic landmarks, focus ring tokens, and \`prefers-reduced-motion\` fallbacks for blur/loop/scroll animations)
     14. **Design Tokens Summary** (clean, deduplicated CSS custom properties block covering colors, typography, radii, shadows, blurs, and transition easings—omit internal framework utility variables like \`--tw-*\`)

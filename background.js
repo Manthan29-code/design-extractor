@@ -1,9 +1,9 @@
 import { createCdpClient } from './motion/cdp.js'
-import { installMutationObserver, cleanupInPageObservers } from './motion/in-page-helpers.js'
-import { runStaticPass } from './motion/static-pass.js'
-import { createAnimationTracker, snapshotLiveAnimations, resolveStartedEvents } from './motion/live-pass.js'
-import { runScrollSweep } from './motion/scroll-sweep.js'
-import { runInteractionPass } from './motion/interaction-pass.js'
+import { cleanupInPageObservers } from './motion/in-page-helpers.js'
+import { createAnimationTracker, resolveStartedEvents, runDeclarativePass } from './motion/declarative.js'
+import { runFixedAndDecorationPass } from './motion/fixed.js'
+import { initBehaviorEngine, runTimePass, runScrollAndReversePass, runFinePass } from './motion/behavior.js'
+import { runPointerPass } from './motion/pointer.js'
 import { analyzeMotion } from './motion/analyzer.js'
 
 const DATA_KEY = 'design_extractor_data_v2'
@@ -35,6 +35,7 @@ async function runBaseExtraction(tabId) {
 
 async function runMotionPipeline(tabId, { reloadForEntrance = false, onProgress = () => {} } = {}) {
   const startedAt = Date.now()
+  const TOTAL_BUDGET_MS = 85000
   const cdp = createCdpClient(tabId)
   let cancelled = false
   let detachReason = null
@@ -57,17 +58,17 @@ async function runMotionPipeline(tabId, { reloadForEntrance = false, onProgress 
   }
 
   let tracker = null
-  let staticData = {}
-  let liveSnapshot = []
-  let scrollData = {}
-  let interactionData = {}
+  let declarativeData = {}
+  let fixedData = {}
+  let behaviorData = {}
+  let pointerData = {}
 
   try {
     await cdp.send('Runtime.enable')
     await cdp.send('Page.enable')
     tracker = await createAnimationTracker(cdp)
     if (!tracker.available && tracker.unavailableReason) {
-      extraLimits.push(`CDP Animation domain unavailable (${tracker.unavailableReason}); using document.getAnimations() and MutationObserver.`)
+      extraLimits.push(`CDP Animation domain unavailable (${tracker.unavailableReason}); using document.getAnimations() and behavioral sampling.`)
     }
 
     if (reloadForEntrance && !cancelled) {
@@ -75,34 +76,81 @@ async function runMotionPipeline(tabId, { reloadForEntrance = false, onProgress 
       const loaded = cdp.once('Page.loadEventFired', 20000).catch(() => {})
       await cdp.send('Page.reload', { ignoreCache: false })
       await loaded
-      await new Promise(r => setTimeout(r, 1000))
+      await new Promise(r => setTimeout(r, 800))
     }
 
     if (!cancelled) {
-      await installMutationObserver(cdp)
-      onProgress('static', 'Static pass: @keyframes, transitions & fixed elements…')
-      staticData = await runStaticPass(cdp)
+      onProgress('declarative', 'Declarative pass: @keyframes, transitions & timelines…')
+      try {
+        declarativeData = await runDeclarativePass(cdp)
+      } catch (err) {
+        extraLimits.push(`Declarative pass failed: ${err?.message || 'error'}`)
+      }
     }
 
     if (!cancelled) {
-      onProgress('live', 'Live pass: snapshotting running animations…')
-      liveSnapshot = await snapshotLiveAnimations(cdp)
+      onProgress('fixed', 'Fixed pass: overlays, decorations & media…')
+      try {
+        fixedData = await runFixedAndDecorationPass(cdp)
+      } catch (err) {
+        extraLimits.push(`Fixed/decoration pass failed: ${err?.message || 'error'}`)
+      }
+    }
+
+    let timeMovers = []
+    let scrollRes = { scrollMovers: [], reversibleMap: {}, maxScroll: 0 }
+    if (!cancelled) {
+      try {
+        await initBehaviorEngine(cdp)
+        onProgress('time', 'Time pass: sampling time-driven motion…')
+        const timeRes = await runTimePass(cdp)
+        timeMovers = timeRes?.timeMovers || []
+      } catch (err) {
+        extraLimits.push(`Time pass failed: ${err?.message || 'error'}`)
+      }
     }
 
     if (!cancelled) {
-      onProgress('scroll', 'Scroll sweep: detecting viewport reveals & parallax…')
-      scrollData = await runScrollSweep(cdp)
+      onProgress('scroll', 'Scroll pass: forward & reverse scrub detection…')
+      try {
+        scrollRes = await runScrollAndReversePass(cdp)
+      } catch (err) {
+        extraLimits.push(`Scroll pass failed: ${err?.message || 'error'}`)
+      }
     }
 
     if (!cancelled) {
-      onProgress('interactions', 'Interactions: testing hover & press states…')
-      interactionData = await runInteractionPass(cdp, {
-        fixedElements: staticData.fixedElements || [],
-        isCancelled: () => cancelled,
-        onProgress: (done, total) => {
-          onProgress('interactions', `Interactions: ${done}/${total} elements…`)
-        }
-      })
+      onProgress('fine', 'Fine pass: high-resolution sampling on movers…')
+      try {
+        const elapsed = Date.now() - startedAt
+        const idleWaitMs = elapsed < 45000 ? 2500 : 500
+        behaviorData = await runFinePass(cdp, {
+          timeMovers,
+          scrollMovers: scrollRes.scrollMovers,
+          reversibleMap: scrollRes.reversibleMap,
+          maxScroll: scrollRes.maxScroll,
+          idleWaitMs
+        })
+      } catch (err) {
+        extraLimits.push(`Fine pass failed: ${err?.message || 'error'}`)
+      }
+    }
+
+    if (!cancelled) {
+      onProgress('pointer', 'Pointer pass: testing hover & press states…')
+      try {
+        const remainingMs = Math.max(8000, TOTAL_BUDGET_MS - (Date.now() - startedAt))
+        pointerData = await runPointerPass(cdp, {
+          fixedElements: fixedData.fixedElements || [],
+          isCancelled: () => cancelled,
+          maxDurationMs: Math.min(30000, remainingMs),
+          onProgress: (done, total) => {
+            onProgress('pointer', `Pointer pass: ${done}/${total} elements…`)
+          }
+        })
+      } catch (err) {
+        extraLimits.push(`Pointer pass failed: ${err?.message || 'error'}`)
+      }
     }
 
     if (cancelled) {
@@ -114,15 +162,15 @@ async function runMotionPipeline(tabId, { reloadForEntrance = false, onProgress 
       ? await resolveStartedEvents(cdp, rawEvents)
       : rawEvents
 
-    onProgress('analyze', 'Analyzing captured motion data…')
+    onProgress('analysis', 'Analyzing behaviors, curves & text dynamics…')
     return analyzeMotion({
       mode: reloadForEntrance ? 'reload' : 'attached-no-reload',
       durationMs: Date.now() - startedAt,
-      staticData,
-      liveSnapshot,
+      declarativeData,
+      fixedData,
       startedEvents,
-      scrollData,
-      interactionData,
+      behaviorData,
+      pointerData,
       extraLimits
     })
   } catch (err) {
@@ -146,10 +194,6 @@ async function executeFullExtraction(tabId, { reloadForEntrance = false, onProgr
   let motion = null
 
   if (reloadForEntrance) {
-    // Attach & reload first inside motion pipeline? Wait: if we reload inside motion pipeline,
-    // content.js must run AFTER reload so it extracts the reloaded DOM.
-    // To keep base extraction guaranteed even if debugger attach fails, run motion first if reload=true,
-    // then run base extraction on the current (reloaded) page.
     motion = await runMotionPipeline(tabId, { reloadForEntrance: true, onProgress })
     onProgress('base', 'Extracting rendered page design…')
     baseData = await runBaseExtraction(tabId)
@@ -190,7 +234,7 @@ chrome.runtime.onConnect.addListener(port => {
       try {
         port.postMessage(payload)
       } catch {
-        // Popup may have closed; extraction still completes and saves to storage
+        // Popup may have closed
       }
     }
 
